@@ -20,8 +20,14 @@ export const motionSchema = z.strictObject({
   delayMs: z.number().optional(),
   startMs: z.number().optional(),
 })
+export const screenIdSchema = z.string().max(64).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
+export const actionSchema = z.string().min(1).max(80)
+  .regex(/^[\p{L}\p{M}\p{N} &'’(),!?+–-]+$/u)
+  .refine(value => value === value.trim() && /\p{L}/u.test(value))
 export const checkpointSchema = z.strictObject({
   name: label,
+  screenId: screenIdSchema.optional(),
+  action: actionSchema.optional(),
   screenshot: hashSchema.optional(),
   brand: brandSchema.optional(),
   motion: z.array(motionSchema).optional(),

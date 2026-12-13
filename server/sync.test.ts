@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { unzipSync } from 'fflate';
+import { upload } from '../extension/upload.js';
 import type { Run } from '../shared/schema.js';
 import { authorize, markDevRequest } from './auth.js';
 import { privateBlob } from './storage.js';
@@ -44,6 +45,7 @@ async function fixture(t: TestContext) {
   const token = randomBytes(32).toString('hex');
   env(t, 'E2E_FLOW_STORE_DIR', root);
   env(t, 'E2E_FLOW_UPLOAD_TOKEN', token);
+  env(t, 'E2E_FLOW_UPLOAD_PUBLIC_KEY');
   env(t, 'VERCEL');
   t.after(() => rm(root, { recursive: true, force: true }));
   const { default: middleware } = await import('./dev.js');
@@ -80,10 +82,80 @@ test('unmarked, non-loopback and unconfigured hosted requests fail closed', t =>
   assert.equal(authorize(req, 'read'), 403);
   req.headers.host = 'localhost';
   req.headers['x-forwarded-for'] = '192.0.2.1';
-  assert.equal(authorize(req, 'read'), 403);
+  const forwarded = { headers: req.headers, socket: req.socket } as IncomingMessage;
+  assert.equal(markDevRequest(forwarded), false);
+  assert.equal(authorize(forwarded, 'read'), 403);
   process.env.VERCEL = '1';
   assert.equal(authorize(req, 'read'), 503);
   assert.equal(authorize(req, 'upload'), 503);
+});
+
+test('signed extension sends raw bytes, supports idempotent retries and refuses unsafe key files', async t => {
+  const { request, send, root, origin } = await fixture(t);
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  process.env.E2E_FLOW_UPLOAD_PUBLIC_KEY = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const file = join(root, 'temporary.pem');
+  await writeFile(file, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  const runner = {
+    E2E_FLOW_URL: origin, E2E_FLOW_TRUSTED_HOST: new URL(origin).host,
+    E2E_FLOW_UPLOAD_PRIVATE_KEY_FILE: file, E2E_FLOW_UPLOAD_TOKEN: 'must-not-be-sent',
+  };
+  const bundle = join(root, 'bundle');
+  await mkdir(bundle);
+  await writeFile(join(bundle, 'run.json'), JSON.stringify(run, null, 2));
+  await writeFile(join(bundle, `${hash}.png`), png);
+  const retry = () => upload(bundle, runner, AbortSignal.timeout(5000));
+  assert.equal((await send(asset, png)).status, 401);
+  assert.equal((await send('/api/runs', run)).status, 401);
+  await retry();
+  await retry();
+  assert.deepEqual((await (await request('/api/runs')).json()).runs, [run]);
+  assert.deepEqual(await readdir(join(root, 'assets')), [`${hash}.png`]);
+  await writeFile(join(bundle, 'run.json'), JSON.stringify({ ...run, durationMs: 11 }));
+  await assert.rejects(retry, /409/);
+  await chmod(file, 0o644);
+  await assert.rejects(retry, /owner-only/);
+  await chmod(file, 0o600);
+  await symlink(file, `${file}.link`);
+  await assert.rejects(upload(bundle, { ...runner, E2E_FLOW_UPLOAD_PRIVATE_KEY_FILE: `${file}.link` },
+    AbortSignal.timeout(5000)), { code: 'ELOOP' });
+  await assert.rejects(upload(bundle, { ...runner, E2E_FLOW_TRUSTED_HOST: 'wrong.invalid' },
+    AbortSignal.timeout(5000)), /trusted host/);
+  process.env.E2E_FLOW_UPLOAD_PUBLIC_KEY = '';
+  assert.notEqual((await send(asset, png)).status, 200);
+});
+
+test('hosted signature binds exact deployment, key, version, method, path, body and expiry', t => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const spki = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const host = 'example-deployment.vercel.app';
+  const origin = `https://${host}`;
+  env(t, 'VERCEL', '1');
+  env(t, 'VERCEL_URL', host);
+  env(t, 'E2E_FLOW_PROTECTED', '1');
+  env(t, 'E2E_FLOW_UPLOAD_PUBLIC_KEY', spki);
+  const now = Math.floor(Date.now() / 1000);
+  function check({ audience = origin, key = spki, version = 'e2e-flow-upload-v1', method = 'POST',
+    path = asset, expires = now + 30, bytes = png, requestHost = host, url = asset } = {}) {
+    const message = JSON.stringify([version, key, audience, method, path, hash, expires]);
+    const signature = sign(null, Buffer.from(message), privateKey).toString('base64url');
+    const req = {
+      method: 'POST', url, headers: {
+        host: requestHost, 'x-forwarded-host': host, 'content-type': 'application/octet-stream',
+        authorization: `Flow-v1 ${expires}.${signature}`,
+      },
+    } as unknown as IncomingMessage;
+    return authorize(req, 'upload', bytes);
+  }
+  assert.equal(check(), 200);
+  assert.equal(check({ requestHost: 'alias.vercel.app' }), 403);
+  for (const modification of [
+    { audience: 'https://alias.vercel.app' }, { key: 'another-key' }, { version: 'v2' },
+    { method: 'GET' }, { path: '/api/runs' }, { url: `${asset}&extra=1` },
+    { bytes: Buffer.concat([png, Buffer.from(' ')]) }, { expires: now - 1 }, { expires: now + 300 },
+  ]) assert.equal(check(modification), 401);
+  delete process.env.VERCEL_URL;
+  assert.equal(check(), 503);
 });
 
 test('team reads, same-origin approvals and authenticated uploads have separate gates', async t => {

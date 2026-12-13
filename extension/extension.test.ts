@@ -9,10 +9,45 @@ import { promisify } from 'node:util'
 import type { Report } from 'e2e'
 import { digest, root, upload } from './upload.ts'
 import { record } from './reporter.ts'
+import { checkpoint } from './checkpoint.ts'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 const hash = digest(png)
 const timeout = () => AbortSignal.timeout(5000)
+
+test('invalid map labels fail before capture without echoing the submitted value', async () => {
+  const fixtures = {} as Parameters<typeof checkpoint>[0]
+  for (const options of [
+    { screenId: '/cart?token=test' }, { screenId: 'Uppercase' }, { screenId: 'x'.repeat(65) },
+    { action: 'https://invalid.test' }, { action: 'Submit: customer@example.test' }, { action: 'y'.repeat(81) },
+  ]) {
+    await assert.rejects(checkpoint(fixtures, 'Cart', options), { message: 'Invalid checkpoint name, screenId or action' })
+  }
+})
+
+test('legacy and explicitly mapped captures remain distinct in the same report', async t => {
+  const base = `.e2e-flow/fixture-${randomUUID()}`
+  const folder = `${base}/.e2e-flow/probes`
+  await mkdir(folder, { recursive: true })
+  t.after(() => rm(base, { recursive: true }))
+  const steps = []
+  for (const metadata of [{}, { screenId: 'cart', action: 'Save changes' }]) {
+    const id = randomUUID()
+    await writeFile(`${folder}/${id}.json`, JSON.stringify({ name: 'Cart', ...metadata }))
+    steps.push({ index: steps.length, kind: 'step', label: `flow:${id}`, status: 'passed', durationMs: 1 })
+  }
+  const report = { run: {
+    startedAt: new Date().toISOString(), status: 'passed', durationMs: 5, serialGroups: [],
+    results: [{ selected: true, platform: 'web', id: 'cart', titlePath: ['Cart'], status: 'passed',
+      attempts: [{ status: 'passed', durationMs: 5, artifacts: [], steps }] }],
+  } } as unknown as Report
+  const { dir, run } = await record(report, '.', { project: 'test' }, base)
+  t.after(() => rm(dir, { recursive: true }))
+  const points = run.flows[0].attempts[0].steps.flatMap(step => step.checkpoints)
+  assert.deepEqual(points.map(p => [p.name, p.screenId, p.action]), [
+    ['Cart', undefined, undefined], ['Cart', 'cart', 'Save changes'],
+  ])
+})
 
 test('positive screenshot matcher reads only the project reference, never symlinks or negated matches', async t => {
   const base = `.e2e-flow/fixture-${randomUUID()}`

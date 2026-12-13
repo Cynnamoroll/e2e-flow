@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { runIdSchema, runSchema, type Run } from '../shared/schema.js';
-import { baselineKey, type Store } from './storage.js';
-import { HttpError } from './http.js';
+import { runIdSchema, runSchema, type Run } from '../shared/schema.ts';
+import { baselineKey, type Store } from './storage.ts';
+import { HttpError } from './http.ts';
 
 export const baselineSchema = z.strictObject({ runId: runIdSchema });
 export const runKey = (id: string) => `runs/${runIdSchema.parse(id)}.json`;

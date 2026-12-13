@@ -9,7 +9,17 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["node", "vite/client"]
+    "types": ["node"],
+    "allowJs": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "incremental": true,
+    "plugins": [{ "name": "next" }]
   },
-  "include": ["src", "shared", "api", "server", "extension", "vite.config.ts"]
+  "include": [
+    "next-env.d.ts", ".next/types/**/*.ts", ".next/dev/types/**/*.ts",
+    "app", "pages", "src", "shared", "server", "extension"
+  ],
+  "exclude": ["node_modules"]
 }

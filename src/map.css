@@ -1,0 +1,101 @@
+.map-heading, .map-toolbar, .map-filters, .map-filters button, .map-controls, .map-controls button,
+.map-name, .map-caption, .map-issues, .map-issues a, .map-sequence, .map-sequence > div {
+  display: flex; align-items: center; gap: 10px;
+}
+.map-heading { margin-bottom: 18px; flex-wrap: wrap; gap: 16px }
+.map-heading h1 { white-space: nowrap }
+.map-heading select { background: var(--bg); border: 0; max-width: min(56%, 490px); color: var(--muted) }
+.map-baseline { margin-left: auto }
+.map-panel { overflow: hidden }
+.map-toolbar { flex-wrap: wrap; padding: 12px 16px; gap: 16px; border-bottom: 1px solid var(--line) }
+.map-toolbar select { max-width: 100%; background: var(--raised); border: 1px solid var(--outline); border-radius: 7px; padding: 7px 10px; font-size: 13px; font-weight: 560 }
+.map-filters { margin-left: auto; gap: 6px }
+.map-filters button { gap: 6px; padding: 7px 10px; border-radius: 7px; font-size: 13px; font-weight: 580; border: 1px solid transparent }
+.map-filters button:first-child { color: var(--danger) }
+.map-filters button:last-child, .map-change { color: var(--warning) }
+.map-filters button:hover, .map-filters button[aria-pressed=true] { background: var(--raised); border-color: currentColor }
+.map-workspace { display: flex; position: relative; height: clamp(455px, calc(100dvh - 300px), 780px) }
+.map-canvas { flex: 1; min-width: 0; position: relative; background: radial-gradient(ellipse at 44% 48%, #1d323159, transparent 72%), #101719 }
+.map-scroll {
+  position: absolute; inset: 0; display: flex; overflow: auto; cursor: grab; user-select: none;
+  padding: 22px; background-image: radial-gradient(#344144 1px, transparent 1px);
+  background-size: 21px 21px; background-attachment: local;
+}
+.map-scroll:focus-visible { outline-offset: -3px }
+.map-scroll:active { cursor: grabbing }
+.map-space { flex: none; margin: auto; position: relative; overflow: clip; overflow-clip-margin: 20px }
+.map-plane { position: absolute; transform-origin: 0 0 }
+.map-plane > svg { overflow: visible }
+.map-actions { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 4px }
+.map-actions:hover, .map-actions:focus-within { z-index: 2 }
+.map-edge {
+  max-width: 116px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; background: #152e2d; border: 1px solid #3c746b;
+  color: #99f7e2; font-size: 13px; font-weight: 560; border-radius: 18px; padding: 5px 10px;
+}
+.map-edge:hover, .map-edge:focus-visible { background: var(--soft); border-color: var(--accent); max-width: none; z-index: 2 }
+.map-card {
+  display: grid; grid-template-rows: 42px 1fr 35px; position: absolute; border: 1px solid #526266;
+  border-radius: 13px; background: #1d2529; overflow: hidden; box-shadow: 0 6px 16px #0005, inset 0 1px #ffffff08;
+}
+.map-card:hover, .map-card:has([aria-pressed=true]) { border-color: var(--accent); box-shadow: 0 0 0 3px #5ce5c73d, 0 6px 16px #0007 }
+.map-card button:focus-visible { outline-offset: -3px }
+.map-node:hover, .map-step a:hover { color: var(--accent) }
+.map-name, .map-caption { justify-content: space-between; min-width: 0 }
+.map-node, .map-caption { padding-inline: 12px }
+.map-name strong { font-size: 16px; font-weight: 630; letter-spacing: -.25px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.map-caption { color: #c0ced2; font-size: 12px; font-weight: 510 }
+.map-compact .map-name strong { font-size: 23px }
+.map-compact .map-name svg { width: 22px; height: 22px }
+.map-compact .map-edge { max-width: 134px; font-size: 17px; padding-inline: 7px }
+.map-compact .map-caption { font-size: 17px }
+.map-compact .map-change + span { display: none }
+.map-preview { display: grid; min-height: 0; background: var(--bg); cursor: zoom-in }
+.map-preview:hover { outline: 2px solid var(--accent); outline-offset: -2px }
+.map-preview img { width: 100%; height: 100%; object-fit: contain; display: block; min-height: 0 }
+.map-missing { display: grid; align-content: center; justify-items: center; gap: 6px; color: var(--muted); font-size: 13px; min-height: 80px }
+.map-controls {
+  position: absolute; left: 14px; bottom: 14px; border: 1px solid var(--outline); border-radius: 9px;
+  box-shadow: 0 4px 12px #0005; background: var(--panel); font: 12px var(--mono); gap: 0;
+}
+.map-controls button { height: 35px; padding: 0 10px; gap: 7px; border-radius: 8px }
+.map-controls button:hover { background: var(--hover) }
+.map-controls button:last-child { border-left: 1px solid var(--line); font: 550 13px "Inter Variable", sans-serif }
+.map-controls span { min-width: 44px; text-align: center }
+.map-details { width: clamp(300px, 25vw, 360px); overflow: auto; padding: 0 18px 18px; border-left: 1px solid var(--line); overflow-wrap: anywhere }
+.map-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 0; position: sticky; top: 0; background: var(--panel) }
+.map-detail-head h2 { font-size: 19px; letter-spacing: -.45px }
+.map-detail-head button { padding-inline: 8px }
+.map-neighbor { display: block; text-align: left; color: var(--accent); padding: 4px 0; font-size: 13px; overflow-wrap: anywhere }
+.map-neighbor:hover { text-decoration: underline }
+.map-details h3 { margin: 18px 0 10px }
+.map-visit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 14px 0; border-top: 1px solid var(--line); font-size: 13px }
+.map-visit .map-preview { border-radius: 6px; overflow: hidden }
+.map-visit .message { max-height: 130px; overflow: auto; font: 12px/1.5 var(--mono) }
+.map-issues { padding: 12px 16px; flex-wrap: wrap; border-top: 1px solid var(--line) }
+.map-issues a { font-size: 12px; color: var(--ink); text-decoration: none; padding: 7px 10px; background: var(--raised); border-radius: 7px; overflow-wrap: anywhere; min-width: 0; gap: 7px }
+.map-issues a:hover { background: var(--hover) }
+.map-lane { min-width: 0; padding: 18px; border-top: 1px solid var(--line) }
+.map-lane h2 { font-size: 16px; overflow-wrap: anywhere; margin-bottom: 8px }
+.map-lane h2 span { margin-left: 7px; font-weight: 450 }
+.map-sequence { overflow: auto; align-items: stretch; padding: 5px; color: var(--muted) }
+.map-step { width: 206px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px; background: var(--raised); border-radius: 9px; border: 1px solid var(--line) }
+.map-step a { color: var(--ink); text-decoration: none }
+.map-sequence strong { white-space: normal; overflow-wrap: anywhere; font-size: 13px }
+@media (max-width: 920px) {
+  .map-details { position: absolute; z-index: 3; inset: 0 0 0 auto; width: min(350px, 93%); background: var(--panel); box-shadow: -10px 0 36px #0006 }
+}
+@media (max-width: 700px) {
+  .map-heading { gap: 7px; margin-bottom: 12px }
+  .map-heading select { order: 3; max-width: 100%; font-size: 13px }
+  .map-toolbar { padding: 10px; gap: 6px 10px }
+  .map-toolbar select { flex: 1; min-width: 95px }
+  .map-toolbar .muted { font-size: 12px }
+  .map-filters { margin: 0; width: 100% }
+  .map-filters button { font-size: 12px; padding: 4px 8px; min-height: 32px }
+  .map-workspace { height: max(450px, calc(100dvh - 305px)) }
+  .map-scroll { bottom: 46px }
+  .map-controls { left: 8px; bottom: 6px }
+  .map-controls button { height: 39px; padding-inline: 12px }
+  .map-issues a { width: 100% }
+}

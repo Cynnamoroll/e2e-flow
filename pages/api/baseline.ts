@@ -1,5 +1,7 @@
-import { baselineSchema, encode, readRun, runKey } from '../server/history.js';
-import { endpoint, HttpError, json, jsonBody } from '../server/http.js';
+import { baselineSchema, encode, readRun, runKey } from '../../server/history.ts';
+import { endpoint, HttpError, json, jsonBody } from '../../server/http.ts';
+
+export const config = { api: { bodyParser: false } };
 
 export default endpoint({
   async write(req, res, store) {

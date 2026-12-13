@@ -1,0 +1,81 @@
+html:has(.viewer[open]) { overflow: hidden }
+.viewer[open] {
+  inset: 0; width: 100dvw; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; overflow: hidden; background: var(--bg);
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr);
+}
+.viewer header, .viewer footer, .viewer footer div, .viewer button,
+.viewer-path, .viewer-state, .viewer-state span, .viewer-compare, .viewer-strip {
+  display: flex; align-items: center; gap: 8px;
+}
+.viewer header, .viewer footer { padding: 10px 18px; background: var(--panel); justify-content: space-between }
+.viewer header { flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-top: max(10px, env(safe-area-inset-top)) }
+.viewer header div { min-width: 0 }
+.viewer strong, .viewer small, .viewer-path span { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.viewer small { color: var(--muted); font-size: 12px }
+.viewer-context { flex: 1 }
+.viewer-path { color: var(--muted); gap: 7px; font-size: 13px }
+.viewer-path span[title] { max-width: 36% }
+.viewer-path span:not([title]) { flex: none; font: 12px var(--mono) }
+.viewer-path strong { color: var(--ink); font-size: 16px; letter-spacing: -.3px }
+.viewer-state:not(:empty) { margin-top: 3px; font-size: 12px }
+.viewer-state span { flex: none; padding: 1px 6px; border-radius: 5px; gap: 4px; font-weight: 580 }
+.viewer-source { color: var(--muted); font-size: 13px }
+.viewer-failure {
+  flex-basis: 100%; color: var(--danger); font: 12px/1.5 var(--mono); max-height: 54px;
+  overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.viewer footer { border-top: 1px solid var(--line); padding-bottom: max(10px, env(safe-area-inset-bottom)) }
+.viewer button { min-width: 38px; min-height: 38px; padding: 0 9px; justify-content: center; border-radius: 7px; background: var(--raised); flex-shrink: 0 }
+.viewer button:not(:disabled):hover { background: var(--hover); color: var(--accent) }
+.viewer-compare { padding: 3px; gap: 2px; background: var(--bg); border-radius: 9px }
+.viewer-compare button { font-size: 13px; font-weight: 570; min-height: 32px; padding: 4px 13px; color: var(--muted); background: transparent }
+.viewer-compare button[aria-pressed=true] { background: var(--soft); color: var(--accent) }
+.viewer-stage { display: flex; overflow: auto; overscroll-behavior: contain; cursor: grab; user-select: none }
+.viewer-stage:active { cursor: grabbing }
+.viewer-stage > * { flex: none; margin: auto }
+.viewer-strip {
+  position: relative; padding: 10px 16px; overflow-x: auto; overscroll-behavior: contain;
+  border-top: 1px solid var(--line); background: var(--panel); scrollbar-width: thin;
+}
+.viewer-strip button {
+  padding: 5px; width: 190px; text-align: left; justify-content: flex-start;
+  border: 1px solid var(--line); background: var(--bg); border-radius: 8px;
+}
+.viewer-strip button:first-child { margin-left: auto }
+.viewer-strip button:last-child { margin-right: auto }
+.viewer-strip button[aria-current=true] { border-color: var(--accent); background: var(--soft) }
+.viewer-strip img, .viewer-strip canvas { width: 66px; height: 44px; object-fit: contain; border-radius: 4px; background: var(--bg); flex: none }
+.viewer-strip span { min-width: 0; flex: 1 }
+.viewer-strip strong { font-weight: 550; font-size: 13px }
+.viewer-strip small { font: 11px var(--mono); margin-bottom: 4px }
+.viewer-strip [aria-current=true] small { color: var(--accent) }
+@media (max-width: 700px) {
+  .viewer header { padding-inline: 10px; gap: 7px }
+  .viewer-path { gap: 3px; font-size: 12px }
+  .viewer-path strong { font-size: 14px }
+  .viewer-path span[title] { max-width: 32% }
+  .viewer-compare { order: 2 }
+  .viewer header:has(.viewer-compare) .viewer-context { flex-basis: calc(100% - 50px) }
+  .viewer-failure { order: 3; max-height: 48px; font-size: 11px }
+  .viewer-strip { gap: 6px; padding: 8px }
+  .viewer-strip button { width: 146px; padding: 4px; gap: 6px }
+  .viewer-strip img, .viewer-strip canvas { width: 48px; height: 36px }
+  .viewer-strip strong { font-size: 12px }
+}
+@media (max-height: 500px) {
+  .viewer header, .viewer footer { padding-block: 3px }
+  .viewer-failure { max-height: 20px; order: 0 }
+  .viewer-strip { padding-block: 4px }
+  .viewer-strip button { min-height: 36px; padding: 3px; width: 143px }
+  .viewer-strip img, .viewer-strip canvas { width: 41px; height: 28px }
+  .viewer-strip small { display: none }
+}
+@media (max-width: 460px) {
+  .viewer header, .viewer footer { padding-inline: 8px }
+  .viewer footer, .viewer footer div, .viewer button { gap: 4px }
+  .viewer button { min-width: 34px; padding-inline: 6px }
+}
+@media (max-width: 350px) {
+  .viewer footer { flex-wrap: wrap; justify-content: center }
+}

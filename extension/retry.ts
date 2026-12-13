@@ -6,6 +6,6 @@ try {
   await upload(`${root}/${id}`, await settings(), AbortSignal.timeout(60_000))
   console.log(`Uploaded ${id}`)
 } catch (error) {
-  console.error(`Upload failed: ${reason(error)}. Bundle retained. Usage: npm run retry -- RUN_ID`)
+  console.error(`Upload failed: ${reason(error)}. Bundle retained. Usage: node --import tsx extension/retry.ts RUN_ID`)
   process.exitCode = 1
 }

@@ -1,37 +1,11 @@
 import { strict as assert } from 'node:assert'
-import { cp, mkdtemp, rm, symlink } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
-import { createServer } from 'vite'
+import { startBrowserTest } from './browser'
 
 test('Board UI edits persist across sessions and reject a stale editor', async t => {
-  // Isolate both Vite and the SDK's working-directory SQLite database from developer data.
-  const root = process.cwd()
-  const dir = await mkdtemp(join(tmpdir(), 'flow-board-browser-'))
-  t.after(async () => {
-    process.chdir(root)
-    await rm(dir, { recursive: true, force: true })
-  })
-  for (const path of ['index.html', 'package.json', 'vite.config.ts', 'src', 'shared', 'api', 'server']) {
-    await cp(join(root, path), join(dir, path), { recursive: true })
-  }
-  await symlink(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir')
-  process.chdir(dir)
-  process.env.VERCEL = '0'
-  process.env.BOARD_MEMBERS = 'alex,sam'
-  process.env.E2E_FLOW_UPLOAD_TOKEN = crypto.randomUUID()
-  process.env.E2E_FLOW_STORE_DIR = join(dir, '.e2e-flow/store')
-  const server = await createServer({
-    cacheDir: join(dir, 'cache/node_modules/.vite'),
-    server: { port: 0, open: false, fs: { allow: [dir, join(root, 'node_modules')] } },
-  })
-  t.after(() => server.close())
-  await server.listen()
-  const url = `${server.resolvedUrls!.local[0]}#board`
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
-  t.after(() => browser.close())
+  const { browser, origin, close } = await startBrowserTest('alex,sam')
+  t.after(close)
+  const url = `${origin}/#board`
   const page = await browser.newPage()
   const second = await browser.newPage({ viewport: { width: 390, height: 844 } })
   for (const tab of [page, second]) tab.setDefaultTimeout(8000)

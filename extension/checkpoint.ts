@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { test, type Browser } from '@e2e-dev/web'
-import type { Motion } from '../shared/schema.ts'
+import { checkpointSchema, type Checkpoint, type Motion } from '../shared/schema.ts'
 
 export function observeMotion() {
   const host = window as Window & { __flowMotion?: Motion[] }
@@ -36,8 +36,16 @@ export function observeMotion() {
 }
 
 type Fixtures = { browser: Browser; app: { screenshot(label: string): Promise<string> } }
+type Options = Pick<Checkpoint, 'screenId' | 'action'> & {
+  selector?: string
+  verify?: () => Promise<void>
+}
 
-export async function checkpoint({ browser, app }: Fixtures, name: string, selector = '[data-flow]') {
+export async function checkpoint({ browser, app }: Fixtures, name: string, options: string | Options = {}) {
+  const { selector = '[data-flow]', screenId, action, verify } = typeof options === 'string'
+    ? { selector: options } : options
+  const point = checkpointSchema.safeParse({ name, screenId, action })
+  if (!point.success) throw new Error('Invalid checkpoint name, screenId or action')
   const id = randomUUID()
   await test.step(`flow:${id}`, async () => {
     const data = await browser.evaluate((query: string) => {
@@ -50,7 +58,7 @@ export async function checkpoint({ browser, app }: Fixtures, name: string, selec
         if (node instanceof HTMLImageElement && node.currentSrc) {
           const url = new URL(node.currentSrc)
           if (url.protocol === 'https:' || url.protocol === 'http:')
-            logos.push(url.origin === location.origin ? url.pathname : url.origin + url.pathname)
+            logos.push(url.pathname)
         }
       }
       const motion = (window as Window & { __flowMotion?: Motion[] }).__flowMotion?.splice(0)
@@ -62,7 +70,8 @@ export async function checkpoint({ browser, app }: Fixtures, name: string, selec
       }
     }, selector)
     await mkdir('.e2e-flow/probes', { recursive: true })
-    await writeFile(`.e2e-flow/probes/${id}.json`, JSON.stringify({ name, ...data }), { mode: 0o600 })
+    await writeFile(`.e2e-flow/probes/${id}.json`, JSON.stringify({ ...point.data, ...data }), { mode: 0o600 })
     await app.screenshot('flow-checkpoint')
+    await verify?.()
   })
 }

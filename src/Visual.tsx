@@ -1,30 +1,71 @@
 import { useEffect, useRef, useState } from 'react'
-import { Expand, X } from 'lucide-react'
+import { Expand } from 'lucide-react'
+import { asset, useViewer, type ViewerItem } from './Viewer'
+import type { Run } from '../shared/schema'
+import type { Entry } from './review'
 
-export function asset(hash: string) {
-  return `/api/asset?hash=${encodeURIComponent(hash)}`
+export { asset }
+
+type Selection = { run: Run; entries: Entry[]; index: number }
+
+export function captureItem(run: Run, entry: Entry, index: number, role: 'current' | 'approved'): ViewerItem | undefined {
+  const hash = role === 'approved' ? entry.before : entry.after
+  if (!hash) return
+  const detail = []
+  if (entry.changes.length) detail.push(`${entry.changes.join(', ')} changed`)
+  if (entry.note) detail.push(entry.note)
+  detail.push(run.project, run.id)
+  return {
+    hash, role, label: entry.title, detail: detail.join(' · '),
+    flow: entry.flow, title: entry.title, step: index + 1, status: entry.status, failure: entry.failure,
+    approvedHash: entry.before, currentHash: entry.after,
+  }
 }
 
-function Shot({ hash, label }: { hash: string; label: string }) {
+export function journeyGallery({ run, entries, index }: Selection) {
+  const selected = entries[index]
+  const items: ViewerItem[] = []
+  let first = 0
+  let count = 0
+  let checkpoint: Entry | undefined
+  entries.forEach((entry, i) => {
+    if (entry.flowIndex !== selected.flowIndex || entry.attemptIndex !== selected.attemptIndex) return
+    if (entry.capture) checkpoint = entry
+    if (i === index) {
+      first = items.length
+      const approved = captureItem(run, entry, i, 'approved')
+      const current = captureItem(run, entry, i, 'current')
+      if (approved) items.push({ ...approved, label: 'Approved' })
+      if (current) items.push({ ...current, label: 'Current' })
+      count = items.length - first
+      return
+    }
+    // Skip an exact runner echo, not a later visit to the same screen.
+    if (entry.title === 'flow-checkpoint' && !entry.capture && !entry.failure && entry.passed &&
+        checkpoint && entry.before === checkpoint.before && entry.after === checkpoint.after) return
+    const neighbor = captureItem(run, entry, i, entry.after ? 'current' : 'approved')
+    if (neighbor) items.push(neighbor)
+  })
+  return { items, first, count }
+}
+
+function Shot({ items, index }: { items: ViewerItem[]; index: number }) {
   const [missing, setMissing] = useState(false)
-  const zoom = useRef<HTMLDialogElement>(null)
+  const open = useViewer()
+  const { hash, label } = items[index]
   return <figure className="shot">
     <figcaption>{label}
-      {!missing && <button aria-label={`Expand ${label}`} onClick={() => zoom.current?.showModal()}><Expand size={15}/></button>}
+      {!missing && <button aria-label={`Expand ${label}`} onClick={() => open(items, index)}><Expand size={15}/></button>}
     </figcaption>
-    {missing ? <p role="alert">Screenshot unavailable.</p> : <>
-      <button className="frame" aria-label={`View ${label}`} onClick={() => zoom.current?.showModal()}>
+    {missing ? <p role="alert">Screenshot unavailable.</p> :
+      <button className="frame" aria-label={`View ${label}`} onClick={() => open(items, index)}>
         <img src={asset(hash)} alt={`${label} screenshot`} onError={() => setMissing(true)} />
-      </button>
-      <dialog ref={zoom} className="zoom">
-        <button aria-label="Close screenshot" onClick={() => zoom.current?.close()}><X/></button>
-        <img src={asset(hash)} alt={`${label} at full size`}/>
-      </dialog>
-    </>}
+      </button>}
   </figure>
 }
 
-function Highlight({ before, after }: { before: string; after: string }) {
+function Highlight({ before, after, gallery }: { before: string; after: string; gallery: ReturnType<typeof journeyGallery> }) {
+  const open = useViewer()
   const canvas = useRef<HTMLCanvasElement>(null)
   const [summary, setSummary] = useState('Comparing screenshots…')
   useEffect(() => {
@@ -76,15 +117,30 @@ function Highlight({ before, after }: { before: string; after: string }) {
     })
     return () => { cancelled = true }
   }, [before, after])
+  function expand() {
+    const { items, first, count } = gallery
+    const index = first + count
+    const withDiff = items.slice()
+    withDiff.splice(index, 0, {
+      ...items[index - 1], label: 'Highlighted differences', role: 'diff',
+      detail: `${summary} · ${items[index - 1].detail}`, diff: canvas.current!,
+    })
+    open(withDiff, index)
+  }
   return <figure className="shot">
     <figcaption aria-live="polite"><span className="legend"/>{summary}</figcaption>
-    <canvas ref={canvas} aria-label="Changed pixels in pink" width={0} height={0}/>
+    <button className="frame" aria-label="Expand highlighted differences" disabled={!canvas.current?.width} onClick={expand}>
+      <canvas ref={canvas} aria-label="Changed pixels in pink" width={0} height={0}/>
+    </button>
   </figure>
 }
 
-export default function Visual({ before, after }: { before?: string; after?: string }) {
+export default function Visual(selection: Selection) {
   const [diff, setDiff] = useState(false)
+  const { before, after } = selection.entries[selection.index]
   if (!after && !before) return <p className="empty">No screenshots recorded for this step.</p>
+  const gallery = journeyGallery(selection)
+  const { items, first, count } = gallery
   return <div className="visual">
     {before && after && <div className="comparebar">
       <span>{before === after ? 'Identical captures' : 'Different captures'}</span>
@@ -93,10 +149,11 @@ export default function Visual({ before, after }: { before?: string; after?: str
         <button aria-pressed={diff} onClick={() => setDiff(true)}>Highlight diff</button>
       </div>
     </div>}
-    {diff && before && after ? <Highlight before={before} after={after}/> :
+    {diff && before && after ? <Highlight key={before + after} before={before} after={after} gallery={gallery}/> :
       <div className="frames">
-        {before && <Shot hash={before} label="Approved"/>}
-        {after ? <Shot hash={after} label="Current"/> : <p className="empty">No current screenshot recorded.</p>}
+        {items.slice(first, first + count).map((item, offset) =>
+          <Shot key={item.label + item.hash} items={items} index={first + offset}/>)}
+        {!after && <p className="empty">No current screenshot recorded.</p>}
       </div>}
   </div>
 }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { HttpError } from './http.js';
-import type { Store } from './storage.js';
+import { HttpError } from './http.ts';
+import type { Store } from './storage.ts';
 
 export const hashPattern = /^[0-9a-f]{64}$/;
 const pngSignature = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');

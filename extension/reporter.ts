@@ -72,7 +72,8 @@ export async function record(report: Report, artifactsRoot: string, options: Opt
             data.truncated && 'sample truncated', !step.screenshot && 'screenshot unavailable',
           ].filter(Boolean).join('; ')
           const point = checkpointSchema.parse({
-            name: data.name, brand: data.brand ?? undefined, motion: data.motion ?? undefined,
+            name: data.name, screenId: data.screenId, action: data.action,
+            brand: data.brand ?? undefined, motion: data.motion ?? undefined,
             screenshot: step.screenshot, error: missing || undefined,
           })
           step.name = point.name
@@ -122,7 +123,7 @@ export function flowReporter(options: Options): Reporter {
         await upload(bundle.dir, await settings(), signal)
         console.error(`e2e-flow: uploaded ${bundle.run.id}`)
       } catch (error) {
-        console.error(`e2e-flow: sync failed (${reason(error)}); retry: npm run retry -- ${bundle.run.id}`)
+        console.error(`e2e-flow: sync failed (${reason(error)}); retry: node --import tsx extension/retry.ts ${bundle.run.id}`)
       }
     },
   }

@@ -19,13 +19,43 @@ const shop = createServer((req, res) => {
     main{padding:38px;background:white;border-radius:20px;box-shadow:0 15px 45px #33257710}
     header,p{display:flex;align-items:center;gap:12px}b{margin-left:auto}
     button{border:0;border-radius:9px;width:100%;padding:14px;background:#4934aa;color:white;font:bold 18px sans-serif}
+    .secondary{margin-bottom:12px;color:#4934aa;background:#f4f1fb}
+    .book{height:80px;width:62px;border-radius:4px;background:repeating-linear-gradient(#dacffb 0 1px,transparent 1px 10px),repeating-linear-gradient(90deg,#dacffb 0 1px,white 1px 10px);border:3px solid #4934aa;border-left-width:9px}
     .done{background:${changed ? '#bb3e25' : '#127561'};font-family:${changed ? 'serif' : 'sans-serif'};
       animation:receipt ${changed ? '650ms ease-in' : '220ms ease-out'}}
     @keyframes receipt{from{transform:translateY(9px);opacity:0}}
     </style><main><header><img data-flow src="/${changed ? 'round' : 'square'}.svg">Paper Shop</header>
-    <h1 data-flow>Order summary</h1><p><span data-testid="item">Grid notebook · 2</span><b data-testid="total">$24.00</b></p>
-    <button data-flow="receipt" onclick="this.className='done';this.textContent='Order confirmed';
-    document.querySelector('b').textContent='${changed ? '$42.00' : '$24.00'}'">Confirm</button></main>`)
+    <h1 data-flow>Stationery</h1>
+    <section><p><span class="book"></span>Grid notebook<br>Pack of two<b>$24.00</b></p>
+    <button data-flow onclick="cart()">Add to cart</button></section></main>
+    <script>
+    let quantity = 2
+    const heading = document.querySelector('h1')
+    const panel = document.querySelector('section')
+    function item() {
+      return '<p><span data-testid="item">Grid notebook · ' + quantity +
+        '</span><b data-testid="total">$' + quantity * 12 + '.00</b></p>'
+    }
+    function cart() {
+      heading.textContent = 'Your cart'
+      panel.innerHTML = item() + '<button class="secondary" onclick="edit()">Edit quantity</button>' +
+        '<button data-flow onclick="checkout()">Checkout</button>'
+    }
+    function edit() {
+      heading.textContent = 'Edit quantity'
+      panel.innerHTML = item() + '<button class="secondary" onclick="quantity++;edit()">Add one</button>' +
+        '<button data-flow onclick="cart()">Save changes</button>'
+    }
+    function checkout() {
+      heading.textContent = 'Order summary'
+      panel.innerHTML = item() + '<button data-flow="receipt" onclick="receipt(this)">Confirm</button>'
+    }
+    function receipt(button) {
+      button.className = 'done'
+      button.textContent = 'Order confirmed'
+      ${changed ? `document.querySelector('b').textContent='$42.00'` : ''}
+    }
+    </script>`)
 })
 shop.listen(0, '127.0.0.1')
 await once(shop, 'listening')

@@ -1,10 +1,10 @@
 import { Zip, ZipPassThrough } from 'fflate';
-import { assetKey, readAsset } from '../server/assets.js';
-import { encode, history, runKey, screenshots } from '../server/history.js';
-import { endpoint } from '../server/http.js';
-import { baselineKey } from '../server/storage.js';
+import { assetKey, readAsset } from '../../server/assets.ts';
+import { encode, history, runKey, screenshots } from '../../server/history.ts';
+import { endpoint } from '../../server/http.ts';
+import { baselineKey } from '../../server/storage.ts';
 
-export const config = { supportsResponseStreaming: true };
+export const config = { api: { bodyParser: false, responseLimit: false } };
 
 export default endpoint({
   async read(_req, res, store) {

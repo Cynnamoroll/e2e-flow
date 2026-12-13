@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { authorize } from './auth.js';
-import { openStore, type Store } from './storage.js';
+import { authorize } from './auth.ts';
+import { openStore, type Store } from './storage.ts';
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -13,10 +13,6 @@ const limit = 4_000_000;
 export async function body(req: IncomingMessage): Promise<Buffer> {
   const tooLarge = new HttpError(413, `Maximum upload size is ${limit} bytes`);
   if (Number(req.headers['content-length']) > limit) throw tooLarge;
-  if ('body' in req && Buffer.isBuffer(req.body)) {
-    if (req.body.length > limit) throw tooLarge;
-    return req.body;
-  }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -27,20 +23,12 @@ export async function body(req: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-export async function jsonBody(req: IncomingMessage): Promise<unknown> {
-  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
+export async function jsonBody(req: IncomingMessage, signedBytes?: Buffer): Promise<unknown> {
+  if (!signedBytes && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
     throw new HttpError(415, 'Expected application/json');
   }
   try {
-    // Vercel exposes parsed JSON lazily; Connect gives us the raw stream.
-    if ('body' in req) {
-      const parsed = req.body;
-      if (Number(req.headers['content-length']) > limit ||
-          Buffer.byteLength(JSON.stringify(parsed) ?? '') > limit) {
-        throw new HttpError(413, `Maximum upload size is ${limit} bytes`);
-      }
-      return parsed;
-    }
+    if (signedBytes) return JSON.parse(signedBytes.toString());
     return JSON.parse((await body(req)).toString());
   } catch (err) {
     if (err instanceof HttpError) throw err;
@@ -53,7 +41,7 @@ export function json(res: ServerResponse, value: unknown, status = 200) {
   res.end(JSON.stringify(value));
 }
 
-type Handler = (req: IncomingMessage, res: ServerResponse, store: Store) => Promise<void>;
+type Handler = (req: IncomingMessage, res: ServerResponse, store: Store, signedBytes?: Buffer) => Promise<void>;
 
 export function endpoint(methods: { read?: Handler; upload?: Handler; write?: Handler }) {
   return async (req: IncomingMessage, res: ServerResponse) => {
@@ -66,9 +54,12 @@ export function endpoint(methods: { read?: Handler; upload?: Handler; write?: Ha
       if (!handler || (req.method !== 'POST' && req.method !== 'GET')) {
         throw new HttpError(405, 'Method not allowed');
       }
-      const status = authorize(req, action);
+      const signedBytes = action === 'upload' && process.env.E2E_FLOW_UPLOAD_PUBLIC_KEY !== undefined &&
+        req.headers['content-type'] === 'application/octet-stream' && req.headers.authorization?.startsWith('Flow-v1 ')
+        ? await body(req) : undefined;
+      const status = authorize(req, action, signedBytes);
       if (status !== 200) throw new HttpError(status, status === 503 ? 'Access not configured' : 'Access denied');
-      await handler(req, res, openStore());
+      await handler(req, res, openStore(), signedBytes);
     } catch (error) {
       if (res.headersSent) return res.destroy();
       if (error instanceof HttpError) return json(res, { error: error.message }, error.status);

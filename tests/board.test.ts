@@ -5,10 +5,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { board } from '@vercel/board'
 import { local } from '@vercel/board/backend-local'
-import { boardStore, localBoard } from '../server/board.js'
-import { channel } from '../shared/board.js'
-import handler from '../api/board.js'
-import { markDevRequest } from '../server/auth.js'
+import { boardStore, localBoard } from '../server/board.ts'
+import { channel } from '../shared/board.ts'
+import handler from '../pages/api/board.ts'
+import { markDevRequest } from '../server/auth.ts'
 
 const bug = {
   kind: 'Bug', title: 'Confirm order', description: 'Button was disabled.',
@@ -34,6 +34,38 @@ test('assignment, bug details and state survive reopening a filesystem Board', a
   assert.equal(done.assignee, '')
   assert.equal(done.status, 'Done')
   assert.deepEqual((await next.list()).cards, [done])
+})
+
+test('hosted message roots support assignment, status changes and revision checks', async t => {
+  const backend = local({ memory: true })
+  t.after(() => backend.close())
+  const client = board({ backend })
+  const localCard = await boardStore(client).save(bug)
+  const hostedId = `msg_${crypto.randomUUID()}_1`
+  // SQLite allocates numeric IDs. Translate only the ID at the SDK boundary.
+  const store = boardStore({
+    ...client,
+    async thread(id) {
+      assert.equal(id, hostedId)
+      const thread = await client.thread(localCard.id)
+      return { ...thread, message: { ...thread.message, id: hostedId } }
+    },
+    async label(id, changes) {
+      assert.equal(id, hostedId)
+      return client.label(localCard.id, changes)
+    },
+  })
+  const update = { id: hostedId, revision: localCard.revision, assignee: 'demo-reviewer', status: 'In progress' }
+  const saved = await store.save(update)
+  assert.equal(saved.id, hostedId)
+  assert.equal(saved.assignee, update.assignee)
+  assert.equal(saved.status, update.status)
+  assert.notEqual(saved.revision, update.revision)
+  assert.equal(saved.url, bug.url)
+  await assert.rejects(store.save(update), { status: 409 })
+  for (const id of [hostedId.replace(/_1$/, '_2'), 'msg_invalid_1', `${hostedId}/other`, '../1']) {
+    await assert.rejects(store.save({ ...update, id }), { status: 400 })
+  }
 })
 
 test('only app tasks in the designated channel are visible or editable', async t => {

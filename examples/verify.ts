@@ -29,12 +29,24 @@ try {
     assert.deepEqual(run, JSON.parse(await readFile(`${root}/${run.id}/run.json`, 'utf8')))
     const failed = run.status === 'failed'
     assert.deepEqual(run.flows.map(f => f.status), failed ? ['failed', 'failed', 'passed'] : ['passed', 'passed', 'passed'])
-    const [checkout, total] = run.flows
+    const [checkout, total, cart] = run.flows
     assert(checkout.attempts[0].steps.find(step => step.name === 'screen vs receipt.png')?.screenshot)
     const points = checkout.attempts[0].steps.flatMap(step => step.checkpoints)
-    assert.deepEqual(points.map(point => point.name), ['Review cart', 'Confirm'])
-    assert(points.every(point => point.screenshot && !point.error))
-    const { brand, motion } = points[1]
+    const edited = cart.attempts[0].steps.flatMap(step => step.checkpoints)
+    const receipt = total.attempts[0].steps.find(step => step.checkpoints[0]?.screenId === 'receipt')
+    assert.equal(receipt?.status, failed ? 'failed' : 'passed')
+    for (const flow of run.flows) {
+      const captures = flow.attempts[0].steps.flatMap(step => step.checkpoints)
+      assert.deepEqual(captures.map(p => [p.screenId, p.action]), [
+        ['catalog', undefined], ['cart', 'Add to cart'],
+        ...(flow === cart ? [['edit-quantity', 'Edit quantity'], ['cart', 'Save changes']]
+          : [['checkout', 'Checkout'], ['receipt', 'Confirm']]),
+      ])
+      assert(captures.every(point => point.screenshot && !point.error))
+    }
+    assert.notEqual(edited[1].screenshot, edited[3].screenshot)
+    assert.equal(points[3].name, 'Confirm')
+    const { brand, motion } = points[3]
     assert.deepEqual(brand?.logos, [failed ? '/round.svg' : '/square.svg'])
     assert.equal(brand?.colors.at(-1), failed ? 'rgb(187, 62, 37)' : 'rgb(18, 117, 97)')
     assert.equal(brand?.fonts.at(-1), failed ? '700 18px/normal serif' : '700 18px/normal sans-serif')

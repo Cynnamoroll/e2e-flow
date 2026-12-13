@@ -1,5 +1,7 @@
-import { assetHash, assetKey, checkAsset, readAsset } from '../server/assets.js';
-import { body, endpoint, json } from '../server/http.js';
+import { assetHash, assetKey, checkAsset, readAsset } from '../../server/assets.ts';
+import { body, endpoint, json } from '../../server/http.ts';
+
+export const config = { api: { bodyParser: false } };
 
 export default endpoint({
   async read(req, res, store) {
@@ -7,9 +9,9 @@ export default endpoint({
     res.writeHead(200, { 'Content-Type': 'image/png' });
     res.end(bytes);
   },
-  async upload(req, res, store) {
+  async upload(req, res, store, signedBytes) {
     const hash = assetHash(req);
-    const bytes = await body(req);
+    const bytes = signedBytes ?? await body(req);
     checkAsset(hash, bytes);
     const key = assetKey(hash);
     const created = !(await store.read(key)) && await store.create(key, bytes);

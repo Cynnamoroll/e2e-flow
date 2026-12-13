@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .next/
+/next-env.d.ts
+/out/
 .turbo/
 .cache/
 .vercel/

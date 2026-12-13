@@ -1,0 +1,63 @@
+#root:has(.issueWorkspace) { height: 100dvh; display: flex; flex-direction: column }
+.content:has(.issueWorkspace) { width: 100%; min-height: 0; flex: 1; padding-block: 16px }
+.issueWorkspace {
+  display: grid; grid-template-columns: clamp(336px, 29vw, 426px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr); height: 100%; gap: 16px;
+}
+.issueList, .issueDetail { overflow-y: auto; overscroll-behavior: contain }
+.issueFilters {
+  position: sticky; top: 0; z-index: 1; background: var(--panel);
+  border-bottom: 1px solid var(--line); padding: 12px; display: grid; gap: 8px;
+}
+.issueFilters .section { margin: 0; gap: 6px }
+.issueFilters h1 { font-size: 19px }
+.issueFilters .row { flex-wrap: nowrap; gap: 8px }
+.issueFilters :is(input, select) {
+  background: var(--bg); border: 1px solid var(--outline); border-radius: 6px;
+  font-size: 13px; padding: 6px 8px; min-width: 0; width: 100%;
+}
+.issueFilters select:first-child { width: 44%; flex-shrink: 0 }
+.issueFilters button, .issueBack { color: var(--accent); font-size: 13px }
+.issueItem {
+  display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: center;
+  padding-inline: 12px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent;
+}
+.issueItem:hover { background: var(--raised) }
+.issueItem:has([aria-current]) { background: var(--soft); border-left-color: var(--accent) }
+.issueItem .issueRow { min-width: 0; gap: 7px; padding: 9px 0; font-size: 13px; scroll-margin-block: 145px 8px }
+.issueItem .issueRow:hover { background: transparent }
+.issueItem .issueRow strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.issueItem .issueRow small { float: right; margin-left: 4px; color: var(--muted); font: 11px/19px var(--mono) }
+.issueItem .issueRow p { font-size: 12px }
+.issueThumb, .issueText { height: 41px; border-radius: 5px; background: var(--bg); display: grid; place-items: center }
+.issueThumb { overflow: hidden; cursor: zoom-in }
+.issueThumb img { width: 100%; height: 41px; object-fit: contain }
+.issueThumb:hover { outline: 2px solid var(--accent) }
+.issueText { color: var(--muted) }
+.issueDetail { min-width: 0; --pad: 18px }
+.issueDetail .detailHead { padding-top: 14px }
+.issueDetail .label { overflow-wrap: anywhere }
+.issueDetail .message { margin-block: 10px; padding: 8px 12px }
+.issueDetail .detailHead:not(.plain) .message { max-height: 104px; overflow: auto }
+.issueDetail .tabs { height: 40px; margin-top: 6px }
+.issueDetail .frame img, .issueDetail canvas { max-height: clamp(175px, calc(100dvh - 496px), 54vh) }
+.issueBack { display: none }
+.issueContext { padding: 10px var(--pad); font-size: 12px; background: var(--raised); overflow-wrap: anywhere }
+@media (max-width: 880px) {
+  .content:has(.issueWorkspace) { padding-block: 10px }
+  .issueWorkspace { grid-template-columns: minmax(0, 1fr) }
+  .issueList, .issueDetail { grid-area: 1 / 1 }
+  .issueWorkspace[data-open="true"] .issueList, .issueWorkspace[data-open="false"] .issueDetail { visibility: hidden }
+  .issueBack { display: inline-flex; align-items: center; gap: 4px; text-decoration: none }
+  .issueDetail { --pad: 12px }
+  .issueContext { position: sticky; top: 0; z-index: 1; gap: 5px 10px }
+  .issueContext .muted { width: 100%; order: 1; font-size: 12px }
+  .issueDetail .frames { grid-auto-flow: column; gap: 8px }
+  .issueDetail .shot figcaption { padding: 5px 8px; min-height: 38px; gap: 4px }
+  .issueDetail .detailHead:not(.plain) .message { max-height: 88px }
+  .issueDetail .visual { gap: 8px }
+  .issueDetail .action { padding: 6px 9px }
+  .issueDetail .section { gap: 10px }
+  .issueFilters :is(input, select) { font-size: 16px }
+  .issueItem .issueRow { scroll-margin-top: 155px }
+}

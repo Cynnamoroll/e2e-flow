@@ -1,18 +1,43 @@
-import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
+import { constants } from 'node:fs'
+import { open, readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { parseEnv } from 'node:util'
 import { runSchema, type Run } from '../shared/schema.ts'
+import { uploadLifetimeSeconds, uploadMessage } from '../shared/upload-signature.ts'
 
 export const digest = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
 export const root = '.e2e-flow/bundles'
 export async function settings() {
-  let file: NodeJS.ProcessEnv = {}
+  let file: Record<string, string | undefined> = {}
   try { file = parseEnv(await readFile('.env.local', 'utf8')) }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
   return { ...file, ...process.env }
 }
 
 export class UploadError extends Error {}
+
+async function signer(path: string) {
+  if (!isAbsolute(path)) throw new UploadError('expected an absolute signing key path')
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 ||
+      ![0o400, 0o600].includes(stat.mode & 0o7777) || stat.size > 4096) {
+      throw new UploadError('signing key must be a private owner-only file')
+    }
+    const key = createPrivateKey(await file.readFile())
+    if (key.asymmetricKeyType !== 'ed25519') throw new UploadError('expected an Ed25519 signing key')
+    const publicKey = createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64')
+    return (origin: string, path: string, bytes: Buffer) => {
+      const expires = Math.floor(Date.now() / 1000) + uploadLifetimeSeconds
+      const message = uploadMessage(publicKey, origin, 'POST', path, bytes, expires)
+      return `Flow-v1 ${expires}.${sign(null, message, key).toString('base64url')}`
+    }
+  } finally {
+    await file.close()
+  }
+}
 
 export function hashes(run: Run) {
   const set = new Set<string>()
@@ -26,23 +51,29 @@ export function hashes(run: Run) {
   return set
 }
 
-export async function upload(dir: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+export async function upload(dir: string, env: Record<string, string | undefined>, signal: AbortSignal) {
   const url = new URL(env.E2E_FLOW_URL || '')
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
   if (url.href !== `${url.origin}/` || (url.protocol !== 'https:' && !(local && url.protocol === 'http:')))
     throw new UploadError('use an HTTPS origin or loopback HTTP')
   const token = env.E2E_FLOW_UPLOAD_TOKEN
-  if (!token) throw new UploadError('upload token missing')
-  const headers: Record<string, string> = { authorization: `Bearer ${token}` }
+  const keyFile = env.E2E_FLOW_UPLOAD_PRIVATE_KEY_FILE
+  if (keyFile !== undefined && env.E2E_FLOW_TRUSTED_HOST !== url.host) throw new UploadError('trusted host mismatch')
+  const signRequest = keyFile === undefined ? undefined : await signer(keyFile)
+  if (!signRequest && !token) throw new UploadError('upload token missing')
+  const headers: Record<string, string> = {}
   if (!local && url.protocol === 'https:' && env.VERCEL_AUTOMATION_BYPASS_SECRET) {
     if (env.E2E_FLOW_TRUSTED_HOST !== url.host) throw new UploadError('trusted host mismatch')
     headers['x-vercel-protection-bypass'] = env.VERCEL_AUTOMATION_BYPASS_SECRET
   }
   async function send(path: string, bytes: Buffer, mime: string) {
     if (bytes.length > 4_000_000) throw new UploadError('413: exceeds 4,000,000 bytes')
+    const authorization = signRequest ? signRequest(url.origin, path, bytes) : `Bearer ${token}`
+    // Preserve the exact signed JSON bytes through Vercel's request parser.
+    const type = signRequest ? 'application/octet-stream' : mime
     const response = await fetch(url.origin + path, {
       method: 'POST', body: new Uint8Array(bytes), redirect: 'error', signal,
-      headers: { ...headers, 'content-type': mime },
+      headers: { ...headers, authorization, 'content-type': type },
     })
     if (!response.ok) {
       await response.body?.cancel()

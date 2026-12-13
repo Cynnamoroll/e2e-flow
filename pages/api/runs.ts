@@ -1,9 +1,9 @@
-import { runSchema } from '../shared/schema.js';
-import { readAsset } from '../server/assets.js';
-import { encode, history, runKey, screenshots } from '../server/history.js';
-import { endpoint, HttpError, json, jsonBody } from '../server/http.js';
+import { runSchema } from '../../shared/schema.ts';
+import { readAsset } from '../../server/assets.ts';
+import { encode, history, runKey, screenshots } from '../../server/history.ts';
+import { endpoint, HttpError, json, jsonBody } from '../../server/http.ts';
 
-export const config = { supportsResponseStreaming: true };
+export const config = { api: { bodyParser: false, responseLimit: false } };
 
 export default endpoint({
   async read(_req, res, store) {
@@ -16,8 +16,8 @@ export default endpoint({
     }
     res.end(`],"baselineId":${JSON.stringify(result.baselineId)}}`);
   },
-  async upload(req, res, store) {
-    const result = runSchema.safeParse(await jsonBody(req));
+  async upload(req, res, store, signedBytes) {
+    const result = runSchema.safeParse(await jsonBody(req, signedBytes));
     if (!result.success) throw new HttpError(400, 'Invalid run manifest');
     const run = result.data;
     for (const hash of screenshots([run])) await readAsset(store, hash);

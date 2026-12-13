@@ -2,6 +2,9 @@ import type { Checkpoint, Motion, Run, Status } from '../shared/schema'
 
 type Observation = {
   key: string
+  flowIndex: number
+  attemptIndex?: number
+  stepIndex?: number
   flow: string
   title: string
   status: string
@@ -28,24 +31,28 @@ function occurrences<T>(items: T[], identify: (item: T) => string) {
 
 function observations(run: Run) {
   const rows: Observation[] = []
-  for (const { item: flow, id } of occurrences(run.flows, f => f.id)) {
+  for (const [flowIndex, { item: flow, id }] of occurrences(run.flows, f => f.id).entries()) {
     if (!flow.attempts.length) rows.push({
+      flowIndex,
       key: JSON.stringify([id]), flow: flow.name, title: 'No attempts reported',
       status: flow.status, passed: flow.status === 'passed', failure: failure(flow.status),
     })
     flow.attempts.forEach((attempt, index) => {
       const group = flow.attempts.length > 1 ? `${flow.name} · Attempt ${index + 1}` : flow.name
-      for (const { item: step, id: name } of occurrences(attempt.steps, s => s.name)) {
+      for (const [stepIndex, { item: step, id: name }] of occurrences(attempt.steps, s => s.name).entries()) {
         const captures = occurrences(step.checkpoints, c => c.name)
-        const stepError = failure(step.status, step.error)
+        const checkpointError = captures.length && step.status === 'failed' ? attempt.error : undefined
+        const stepError = failure(step.status, step.error || checkpointError)
         const separate = step.screenshot && !captures.some(c => c.item.screenshot === step.screenshot)
         if (!captures.length || separate) rows.push({
+          flowIndex, attemptIndex: index, stepIndex,
           key: JSON.stringify([id, index, name]), flow: group, title: step.name,
           status: `${step.status} · ${step.durationMs} ms`, passed: step.status === 'passed',
           failure: stepError, screenshot: step.screenshot,
         })
         captures.forEach(({ item: capture, id: checkpoint }, i) => {
           rows.push({
+            flowIndex, attemptIndex: index, stepIndex,
             key: JSON.stringify([id, index, name, checkpoint]), flow: group,
             title: step.name === capture.name ? step.name : `${step.name} / ${capture.name}`,
             status: `${step.status} · ${step.durationMs} ms`, passed: step.status === 'passed',
@@ -56,6 +63,7 @@ function observations(run: Run) {
       }
       const missingFailure = failure(attempt.status, attempt.error) && !attempt.steps.some(s => failure(s.status, s.error))
       if (!attempt.steps.length || attempt.screenshot || missingFailure) rows.push({
+        flowIndex, attemptIndex: index,
         key: JSON.stringify([id, index]), flow: group, title: 'Attempt result',
         status: `${attempt.status} · ${attempt.durationMs} ms`, passed: attempt.status === 'passed',
         failure: missingFailure ? failure(attempt.status, attempt.error) : undefined, screenshot: attempt.screenshot,
