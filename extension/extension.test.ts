@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { test } from 'node:test'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import type { Report } from 'e2e'
+import { digest, root, upload } from './upload.ts'
+import { record } from './reporter.ts'
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+const hash = digest(png)
+const timeout = () => AbortSignal.timeout(5000)
+
+test('positive screenshot matcher reads only the project reference, never symlinks or negated matches', async t => {
+  const base = `.e2e-flow/fixture-${randomUUID()}`
+  const dir = `${base}/a.e2e.ts-snapshots`
+  await mkdir(dir, { recursive: true })
+  t.after(() => rm(base, { recursive: true }))
+  const suffix = `-chromium-${process.platform}.png`
+  await writeFile(`${dir}/receipt${suffix}`, png)
+  await symlink(`receipt${suffix}`, `${dir}/redirect${suffix}`)
+  const step = { kind: 'assertion', api: 'expect.toHaveScreenshot', status: 'passed', durationMs: 2, artifacts: [] }
+  const report = { run: {
+    startedAt: new Date().toISOString(), status: 'passed', durationMs: 10, serialGroups: [],
+    results: [{ selected: true, platform: 'web', id: 'a', titlePath: ['A'], status: 'passed',
+      targetId: 'chromium', file: 'a.e2e.ts', attempts: [{
+        status: 'passed', durationMs: 10, artifacts: [], steps: [
+          { ...step, label: 'screen vs receipt.png' },
+          { ...step, label: 'screen vs redirect.png' },
+          { ...step, label: 'screen vs receipt.png', api: 'expect.not.toHaveScreenshot' },
+          { ...step, label: 'screen vs ../a.e2e.ts-snapshots/receipt.png' },
+        ],
+      }] }],
+  } } as unknown as Report
+  const result = await record(report, '.', { project: 'test' }, base)
+  t.after(() => rm(result.dir, { recursive: true }))
+  assert.deepEqual(result.run.flows[0].attempts[0].steps.map(s => s.screenshot), [hash, undefined, undefined, undefined])
+})
+
+test('reported attempts preserve serial members, retries, order and missing evidence', async t => {
+  const attempt = {
+    status: 'passed', durationMs: 10, artifacts: [],
+    steps: [{ index: 1, kind: 'step', label: `flow:${randomUUID()}`, status: 'passed', durationMs: 10, artifacts: [] }],
+  }
+  const result = { selected: true, platform: 'web', titlePath: ['Pay'], id: 'pay', status: 'flaky' }
+  const report = { run: {
+    startedAt: new Date().toISOString(), status: 'passed', durationMs: 30,
+    serialGroups: [{ id: 'group', attempts: [{ members: [{ ...attempt, testId: 'a' }], artifacts: [] }] }],
+    results: [
+      { ...result, attempts: [{ ...attempt, status: 'failed', error: { message: 'no receipt' } }, attempt] },
+      { ...result, id: 'receipt', serialGroupId: 'group', testId: 'a', status: 'passed', attempts: [] },
+      { ...result, selected: false }, { ...result, platform: 'ios' },
+    ],
+  } } as unknown as Report
+  const { dir, run } = await record(report, '.', { project: 'test' })
+  t.after(() => rm(dir, { recursive: true }))
+  assert.deepEqual(run.flows.map(flow => flow.id), ['pay', 'receipt'])
+  assert.deepEqual(run.flows[0].attempts.map(a => a.status), ['failed', 'passed'])
+  assert.equal(run.flows[0].attempts[0].error, 'no receipt')
+  assert.equal(run.flows[1].attempts[0].steps[0].checkpoints[0].error, 'Probe data unavailable')
+  assert.equal(run.flows[1].attempts[0].screenshot, undefined)
+})
+
+test('413 retains bundle; retry CLI uploads deduplicated bytes then JSON and never follows redirects', async t => {
+  const id = randomUUID()
+  const dir = `${root}/${id}`
+  await mkdir(dir, { recursive: true })
+  t.after(() => rm(dir, { recursive: true }))
+  const data = JSON.stringify({
+    version: 1, id, startedAt: new Date().toISOString(), project: 'test', status: 'passed', durationMs: 1,
+    flows: [{ id: 'a', name: 'A', status: 'passed', attempts: [
+      { status: 'passed', durationMs: 1, screenshot: hash, steps: [
+        { name: 'B', status: 'passed', durationMs: 1, screenshot: hash, checkpoints: [] },
+      ] },
+    ] }],
+  })
+  await writeFile(`${dir}/run.json`, data)
+  await writeFile(`${dir}/${hash}.png`, png)
+  const token = randomBytes(32).toString('hex')
+  let status = 413
+  const paths: string[] = []
+  const server = createServer(async (req, res) => {
+    assert(req.headers.authorization === `Bearer ${token}`)
+    assert.equal(req.headers['x-vercel-protection-bypass'], undefined)
+    paths.push(req.url!)
+    const bytes = []
+    for await (const chunk of req) bytes.push(chunk)
+    const manifest = req.url === '/api/runs'
+    assert.deepEqual(Buffer.concat(bytes), manifest ? Buffer.from(data) : png)
+    res.writeHead(status, { location: '/must-not-follow' })
+    res.end(JSON.stringify(manifest ? { runId: id } : { hash }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close() })
+  const addr = server.address()
+  assert(addr && typeof addr !== 'string')
+  const env = { E2E_FLOW_URL: `http://127.0.0.1:${addr.port}`, E2E_FLOW_UPLOAD_TOKEN: token,
+    VERCEL_AUTOMATION_BYPASS_SECRET: randomUUID() }
+  await assert.rejects(upload(dir, env, timeout()), /413/)
+  assert.equal(await readFile(`${dir}/run.json`, 'utf8'), data)
+  status = 307
+  await assert.rejects(upload(dir, env, timeout()))
+  status = 200
+  const { stdout, stderr } = await promisify(execFile)(process.execPath,
+    ['--import', 'tsx', 'extension/retry.ts', id], { env: { ...process.env, ...env } })
+  assert(!(stdout + stderr).includes(token))
+  assert.match(stdout, /Uploaded/)
+  assert.deepEqual(paths, [...Array(3).fill(`/api/asset?hash=${hash}`), '/api/runs'])
+  await writeFile(`${dir}/${hash}.png`, 'invalid')
+  await assert.rejects(upload(dir, env, timeout()), /digest mismatch/)
+  await assert.rejects(upload(dir, { ...env, E2E_FLOW_URL: 'https://invalid.test' }, timeout()), /trusted host/)
+  await assert.rejects(upload(dir, { ...env, E2E_FLOW_UPLOAD_TOKEN: '' }, timeout()), /token missing/)
+  await assert.rejects(upload(dir, { ...env, E2E_FLOW_URL: 'http://invalid.test' }, timeout()), /HTTPS/)
+})

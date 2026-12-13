@@ -1,0 +1,37 @@
+.flow-board { padding-block: 4px }
+.flow-board .flow-source, .flow-type { font: 12px var(--mono); color: var(--muted) }
+.flow-board .flow-source { margin-top: 5px }
+.flow-board [role=status]:not(:empty), .flow-error { margin-bottom: 14px; color: var(--accent) }
+.flow-board .flow-error { color: var(--danger) }
+.flow-lanes, .flow-assignment, .flow-pair { display: grid; gap: 14px; grid-template-columns: repeat(4, minmax(0, 1fr)) }
+.flow-lanes h3, .flow-type, .flow-board article a, .flow-board footer { display: flex; gap: 7px; align-items: center }
+.flow-lanes h3 { font-size: 14px; padding-block: 10px }
+.flow-lanes h3 span { color: var(--muted); font: 12px var(--mono) }
+.flow-lanes i { border-radius: 50%; width: 8px; height: 8px; background: var(--muted) }
+.flow-lanes section:nth-child(2) i { background: #84bdff }
+.flow-lanes section:nth-child(3) i { background: var(--danger) }
+.flow-lanes section:nth-child(4) i { background: var(--accent) }
+.flow-board article, .flow-create, .flow-empty {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  margin-bottom: 12px; padding: 16px; overflow-wrap: anywhere;
+}
+.flow-empty { border-style: dashed; border-color: var(--outline); background: transparent; text-align: center }
+.flow-board article { box-shadow: 0 3px 8px #0002 }
+.flow-board article:hover { border-color: var(--outline) }
+.flow-board article h4 { margin: 8px 0 4px; font-size: 15px }
+.flow-board article p { white-space: pre-wrap }
+.flow-board article p, .flow-empty, .flow-board footer, .flow-create p { font-size: 13px; color: var(--muted) }
+.flow-board article a { margin-top: 10px; color: var(--accent); width: fit-content }
+.flow-board footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); justify-content: space-between }
+.flow-board form, .flow-board label { display: grid; gap: 12px }
+.flow-board article form { margin-top: 14px }
+.flow-board label { gap: 5px; font-size: 13px; font-weight: 550; min-width: 0 }
+.flow-board :is(input, textarea, select) {
+  width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--outline);
+  border-radius: 7px; background: var(--bg); font-weight: 400;
+}
+.flow-board textarea { resize: vertical }
+.flow-assignment { grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)) }
+.flow-pair { grid-template-columns: 104px 1fr }
+@media (max-width: 1020px) { .flow-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 600px) { .flow-lanes, .flow-pair { grid-template-columns: minmax(0, 1fr) } }

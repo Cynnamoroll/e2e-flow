@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { unzipSync } from 'fflate';
+import type { Run } from '../shared/schema.js';
+import { authorize, markDevRequest } from './auth.js';
+import { privateBlob } from './storage.js';
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const hash = createHash('sha256').update(png).digest('hex');
+const asset = `/api/asset?hash=${hash}`;
+const run: Run = {
+  version: 1, id: 'checkout-1', project: 'fixture', startedAt: '2026-01-01T00:00:00Z',
+  status: 'passed', durationMs: 100,
+  flows: [{
+    id: 'checkout', name: 'Checkout', status: 'passed', attempts: [{
+      durationMs: 100, status: 'passed', steps: [{
+        name: 'Confirm', status: 'passed', durationMs: 50, checkpoints: [{
+          name: 'Receipt', screenshot: hash,
+          brand: { colors: ['#000'], fonts: ['sans-serif'], logos: ['/logo.png'] },
+          motion: [{ target: 'button', property: 'opacity', durationMs: 200, easing: 'ease' }],
+        }],
+      }],
+    }],
+  }],
+};
+
+function env(t: TestContext, key: string, value?: string) {
+  const original = process.env[key];
+  function set(next?: string) {
+    if (next === undefined) delete process.env[key];
+    else process.env[key] = next;
+  }
+  set(value);
+  t.after(() => set(original));
+}
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'flow-sync-'));
+  const token = randomBytes(32).toString('hex');
+  env(t, 'E2E_FLOW_STORE_DIR', root);
+  env(t, 'E2E_FLOW_UPLOAD_TOKEN', token);
+  env(t, 'VERCEL');
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { default: middleware } = await import('./dev.js');
+  const server = createServer((req, res) => middleware(req, res, () => res.writeHead(404).end()));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const request = (path: string, init?: RequestInit) => fetch(origin + path, init);
+  const send = (path: string, data: unknown) => request(path, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': Buffer.isBuffer(data) ? 'application/octet-stream' : 'application/json',
+    },
+    body: Buffer.isBuffer(data) ? new Uint8Array(data) : JSON.stringify(data),
+  });
+  const approve = (runId: string) => request('/api/baseline', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runId }),
+  });
+  return { request, send, approve, root, origin };
+}
+
+test('unmarked, non-loopback and unconfigured hosted requests fail closed', t => {
+  env(t, 'VERCEL');
+  env(t, 'E2E_FLOW_PROTECTED');
+  const req = { headers: { host: 'localhost' }, socket: { remoteAddress: '127.0.0.1' } } as IncomingMessage;
+  assert.equal(authorize(req, 'read'), 403);
+  markDevRequest(req);
+  assert.equal(authorize(req, 'read'), 200);
+  req.headers.host = 'external.invalid';
+  assert.equal(authorize(req, 'read'), 403);
+  req.headers.host = 'localhost';
+  req.headers['x-forwarded-for'] = '192.0.2.1';
+  assert.equal(authorize(req, 'read'), 403);
+  process.env.VERCEL = '1';
+  assert.equal(authorize(req, 'read'), 503);
+  assert.equal(authorize(req, 'upload'), 503);
+});
+
+test('team reads, same-origin approvals and authenticated uploads have separate gates', async t => {
+  const { request, send } = await fixture(t);
+  for (const path of ['/api/runs', asset, '/api/export']) {
+    const res = await request(path, { headers: { Origin: 'https://other.invalid' } });
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.equal((await request(path, { headers: { Authorization: 'Bearer invalid' } })).status, 403);
+  }
+  for (const path of ['/api/runs', asset]) {
+    assert.equal((await request(path, { method: 'POST' })).status, 401);
+    assert.equal((await request(path, { method: 'POST', headers: { Authorization: 'Bearer invalid' } })).status, 401);
+  }
+  assert.equal((await send('/api/baseline', { runId: 'test' })).status, 403);
+  assert.equal((await request('/api/baseline', { method: 'POST' })).status, 403);
+  assert.equal((await request('/api/runs', { method: 'DELETE' })).status, 405);
+  delete process.env.E2E_FLOW_UPLOAD_TOKEN;
+  assert.equal((await send(asset, png)).status, 503);
+});
+
+test('a hosted preview cannot fall back to local data or accept a bypass header as upload authorization', async t => {
+  const { request, send } = await fixture(t);
+  assert.equal((await send(asset, png)).status, 200);
+  assert.equal((await request(asset)).status, 200);
+  env(t, 'E2E_FLOW_PROTECTED');
+  env(t, 'BLOB_STORE_ID');
+  env(t, 'BLOB_READ_WRITE_TOKEN');
+  process.env.VERCEL = '1';
+  assert.equal((await request(asset)).status, 503);
+  process.env.E2E_FLOW_PROTECTED = '1';
+  for (const path of ['/api/runs', '/api/export', asset]) {
+    assert.equal((await request(path)).status, 503);
+    assert.equal((await request(path, { headers: { 'x-vercel-protection-bypass': 'invalid' } })).status, 403);
+  }
+  assert.equal((await request(asset, {
+    method: 'POST', headers: { 'x-vercel-protection-bypass': 'invalid' },
+  })).status, 401);
+  assert.equal((await send(asset, png)).status, 503);
+});
+
+test('PNG uploads verify content, enforce size limits and deduplicate concurrent retries', async t => {
+  const { request, send, root } = await fixture(t);
+  assert.equal((await request(asset)).status, 404);
+  assert.equal((await send('/api/asset?hash=../other', png)).status, 400);
+  assert.equal((await send(`/api/asset?hash=${'0'.repeat(64)}`, png)).status, 422);
+  assert.equal((await send(asset, Buffer.from('invalid'))).status, 415);
+  assert.equal((await send(asset, Buffer.alloc(4_000_001))).status, 413);
+  const responses = await Promise.all([send(asset, png), send(asset, png)]);
+  const results = await Promise.all(responses.map(r => r.json()));
+  assert.deepEqual(results.map(r => r.created).sort(), [false, true]);
+  assert.deepEqual(await readdir(join(root, 'assets')), [`${hash}.png`]);
+  const read = await request(asset);
+  assert.equal(read.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await read.arrayBuffer()), png);
+});
+
+test('manifest-last publication, retry, explicit baseline changes and portable ZIP round-trip', async t => {
+  const { request, send, approve, root } = await fixture(t);
+  const all = async () => (await request('/api/runs')).json();
+  assert.deepEqual(await all(), { runs: [], baselineId: null });
+  for (const bad of [{ ...run, id: '../data' }, { ...run, logs: ['unexpected'] }, { version: 2 }]) {
+    assert.equal((await send('/api/runs', bad)).status, 400);
+  }
+  assert.equal((await send('/api/runs', run)).status, 404);
+  assert.equal((await approve(run.id)).status, 404);
+  assert.deepEqual(await all(), { runs: [], baselineId: null });
+  assert.equal((await send(asset, png)).status, 200);
+  assert.deepEqual(await (await send('/api/runs', run)).json(), { runId: run.id, created: true });
+  assert.deepEqual(await (await send('/api/runs', run)).json(), { runId: run.id, created: false });
+  assert.equal((await send('/api/runs', { ...run, project: 'changed' })).status, 409);
+  assert.deepEqual(await all(), { runs: [run], baselineId: null });
+  assert.equal((await approve(run.id)).status, 200);
+  const failed: Run = {
+    ...run, id: 'checkout-2', startedAt: '2026-01-02T00:00:00Z', status: 'failed',
+    flows: [{ ...run.flows[0], status: 'failed', attempts: [{
+      status: 'failed', durationMs: 42, screenshot: hash, error: 'Failed check', steps: [],
+    }] }],
+  };
+  assert.equal((await send('/api/runs', failed)).status, 200);
+  assert.deepEqual(await all(), { runs: [failed, run], baselineId: run.id });
+  assert.equal((await approve('missing')).status, 404);
+  assert.equal((await approve(failed.id)).status, 200);
+  const snapshot = { runs: [failed, run], baselineId: failed.id };
+  assert.deepEqual(await all(), snapshot);
+  const archive = await request('/api/export');
+  assert.equal(archive.headers.get('content-type'), 'application/zip');
+  const files = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+  assert.deepEqual(Object.keys(files).sort(), [
+    `assets/${hash}.png`, 'baseline.json', 'runs/checkout-1.json', 'runs/checkout-2.json',
+  ]);
+  assert(!Buffer.from(files['runs/checkout-1.json']).toString().includes('\n'));
+  const restored = join(root, 'restored');
+  for (const [path, bytes] of Object.entries(files)) {
+    await mkdir(dirname(join(restored, path)), { recursive: true });
+    await writeFile(join(restored, path), bytes);
+  }
+  process.env.E2E_FLOW_STORE_DIR = restored;
+  assert.deepEqual(await all(), snapshot);
+  assert.deepEqual(Buffer.from(await (await request(asset)).arrayBuffer()), png);
+});
+
+test('Blob adapter uses private, immutable writes, uncached baseline reads and all list pages', async () => {
+  const calls: unknown[] = [];
+  const store = privateBlob({
+    async put(key, _bytes, options) {
+      calls.push([key, options]);
+      return {} as never;
+    },
+    async get(key, options) {
+      calls.push([key, options]);
+      return null;
+    },
+    list: (async (options: { cursor?: string; prefix?: string }) => {
+      assert.equal(options.prefix, 'runs/');
+      const last = options.cursor === 'next';
+      return { blobs: [{ pathname: last ? 'runs/b.json' : 'runs/a.json' }], hasMore: !last, cursor: 'next' };
+    }) as never,
+  });
+  await store.create('runs/a.json', Buffer.from('{}'));
+  await store.setBaseline(Buffer.from('{}'));
+  await store.read('baseline.json');
+  assert.deepEqual(calls, [
+    ['runs/a.json', { access: 'private', addRandomSuffix: false, allowOverwrite: false }],
+    ['baseline.json', { access: 'private', addRandomSuffix: false, allowOverwrite: true }],
+    ['baseline.json', { access: 'private', useCache: false }],
+  ]);
+  assert.deepEqual(await store.runKeys(), ['runs/a.json', 'runs/b.json']);
+});

@@ -1,0 +1,48 @@
+{
+  "name": "e2e-flow",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.8.0 <25"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test:sync": "tsx --test server/sync.test.ts",
+    "test:extension": "tsx --test extension/*.test.ts",
+    "pilot": "tsx examples/pilot.ts",
+    "retry": "tsx extension/retry.ts",
+    "test:board": "tsx --test tests/board.test.ts",
+    "test:dashboard": "tsx --test src/review.test.ts",
+    "test:journey": "tsx src/dashboard.integration.ts",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@e2e-dev/web": "0.17.2",
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@vercel/blob": "2.9.0",
+    "@vercel/board": "0.80.0",
+    "@vercel/node": "40.0.0",
+    "@vercel/oidc": "6.0.0",
+    "e2e": "0.26.1",
+    "fflate": "0.8.4",
+    "lucide-react": "1.91.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "playwright": "1.66.0",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}
