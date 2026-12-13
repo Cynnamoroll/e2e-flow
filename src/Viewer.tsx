@@ -46,8 +46,13 @@ function Filmstrip({ items, position, go }: { items: ViewerItem[]; position: num
   useLayoutEffect(() => {
     const row = strip.current!
     const active = row.querySelector<HTMLElement>('[aria-current=true]')!
-    row.scrollLeft = active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2
+    // The strip has no layout until the parent opens the dialog with showModal().
+    const resize = new ResizeObserver(() => {
+      row.scrollLeft = active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2
+    })
+    resize.observe(row)
     if (row.contains(document.activeElement)) active.focus({ preventScroll: true })
+    return () => resize.disconnect()
   }, [position])
   return <nav className="viewer-strip" aria-label="Nearby screenshots" ref={strip}>
     {items.map((item, i) => <button key={i} type="button" aria-current={i === position}

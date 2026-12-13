@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate'
 import type { Locator } from 'playwright'
 import { startBrowserTest } from '../tests/browser'
 import { root, upload } from '../extension/upload'
-import { runIdSchema } from '../shared/schema'
+import { runIdSchema, runSchema } from '../shared/schema'
 
 const [passed, failed] = process.argv.slice(2).map(id => runIdSchema.parse(id))
 assert(passed && failed, 'Usage: npm run test:journey -- PASSING_PILOT_ID FAILING_PILOT_ID')
@@ -143,7 +143,7 @@ test('production dashboard journey', async t => {
       E2E_FLOW_UPLOAD_TOKEN: process.env.E2E_FLOW_UPLOAD_TOKEN,
     }, AbortSignal.timeout(15000))
   }
-  await button('Refresh runs').click()
+  await run.locator('option').nth(1).waitFor({ state: 'attached', timeout: 15000 })
   await run.selectOption(passed)
   await page.getByText(/No approved baseline/).waitFor()
   await approve()
@@ -168,8 +168,47 @@ test('production dashboard journey', async t => {
   await verifyTheme()
   const nodes = page.locator('.map-node')
   const details = page.getByRole('complementary', { name: 'Screen details' })
-  const tagged = JSON.parse(await readFile(join(root, failed, 'run.json'), 'utf8'))
-    .flows[0].attempts[0].steps.some((step: { checkpoints: { screenId?: string }[] }) => step.checkpoints.some(c => c.screenId))
+  const pilot = runSchema.parse(JSON.parse(await readFile(join(root, failed, 'run.json'), 'utf8')))
+  const tagged = pilot.flows[0].attempts[0].steps.some(step => step.checkpoints.some(c => c.screenId))
+  async function checkSavedCart() {
+    const cart = pilot.flows.find(flow => flow.name === 'Cart is available')
+    const captures = cart?.attempts[0].steps.flatMap(step => step.checkpoints)
+    const first = details.getByRole('article').first()
+    const preview = first.locator('button.map-preview')
+    async function follow(neighbor: RegExp, title: string, action: string, step: number) {
+      const capture = captures?.find(c => c.action === action)
+      assert(capture?.screenId && capture.screenshot)
+      await details.getByRole('button', { name: neighbor }).click()
+      await details.getByRole('heading', { name: title, exact: true }).waitFor()
+      assert.equal(new URL(page.url()).hash, `#map?run=${failed}&node=${capture.screenId}&visit=${step - 1}`)
+      assert.equal(await details.locator('.map-visit[aria-current=true]').count(), 1)
+      assert.equal(await first.getAttribute('aria-current'), 'true')
+      const text = await first.innerText()
+      assert(text.includes('Cart is available') && text.includes(`Step ${step} ·`) && text.includes(action), text)
+      const href = await first.getByRole('link', { name: 'Open step' }).getAttribute('href')
+      assert.equal(href, `#runs?run=${failed}&step=${step - 1}`)
+      const src = `/api/asset?hash=${capture.screenshot}`
+      assert.equal(await preview.locator('img').getAttribute('src'), src)
+      return src
+    }
+    await nodes.filter({ hasText: 'Edit quantity' }).click()
+    const src = await follow(/To Review cart · Save changes/, 'Review cart', 'Save changes', 54)
+    await preview.click()
+    const viewer = page.getByRole('dialog', { name: 'Screenshot viewer' })
+    await viewer.locator('.viewer-stage img').waitFor()
+    assert.equal(await viewer.locator('.viewer-stage img').getAttribute('src'), src)
+    assert.equal(await viewer.locator('.viewer-path span:not([title])').innerText(), 'Step 54')
+    await button('Close screenshot').click()
+    await viewer.waitFor({ state: 'hidden' })
+    await follow(/From Edit quantity · Save changes/, 'Edit quantity', 'Edit quantity', 49)
+    const original = await follow(/From Review cart · Edit quantity/, 'Review cart', 'Add to cart', 44)
+    assert.notEqual(src, original)
+  }
+  async function checkCartTransition() {
+    await t.test(`Save changes opens Step 54 and traces back to Steps 49 and 44 (${page.viewportSize()!.width}px)`, checkSavedCart)
+    await button('Close details').click()
+    await details.waitFor({ state: 'hidden' })
+  }
   if (tagged) {
     await page.getByText('5 screens · 5 transitions').waitFor()
     assert.equal(await nodes.count(), 5)
@@ -185,6 +224,7 @@ test('production dashboard journey', async t => {
     await capture('map')
     await view(page.locator('.map-card .map-preview').first(), 'viewer-map')
     assert.equal(await details.count(), 0)
+    await checkCartTransition()
     await page.getByLabel('Filter by flow').selectOption('Cart is available')
     await page.getByText('3 screens · 3 transitions').waitFor()
     await nodes.filter({ hasText: 'Review cart' }).click()
@@ -313,6 +353,26 @@ test('production dashboard journey', async t => {
     await page.evaluate(() => Promise.all([...document.images].map(img => img.decode())))
     await capture('map-mobile')
     await view(page.locator('.map-card .map-preview').first(), 'viewer-mobile')
+    await checkCartTransition()
+    await page.setViewportSize({ width: 360, height: 800 })
+    await button('Fit map').click()
+    await button('View Confirm screenshot').click()
+    const viewer = page.getByRole('dialog', { name: 'Screenshot viewer' })
+    await viewer.locator('.viewer-stage img').waitFor()
+    await t.test('Confirm filmstrip selection is visible on first open at 360px', async () => {
+      assert.equal(await viewer.locator('.viewer-path strong').innerText(), 'Confirm')
+      const strip = viewer.getByRole('navigation', { name: 'Nearby screenshots' })
+      const active = strip.locator('button[aria-current=true]')
+      const bounds = await active.evaluate(item => {
+        const { left, right } = item.getBoundingClientRect()
+        const viewport = item.closest('nav')!.getBoundingClientRect()
+        return { left, right, start: Math.max(0, viewport.left), end: Math.min(innerWidth, viewport.right) }
+      })
+      assert(bounds.left >= bounds.start && bounds.right <= bounds.end, JSON.stringify(bounds))
+    })
+    await button('Close screenshot').click()
+    await viewer.waitFor({ state: 'hidden' })
+    await page.setViewportSize({ width: 390, height: 844 })
     await nodes.filter({ hasText: 'Confirm' }).click()
     await details.waitFor()
     await verifyTheme()

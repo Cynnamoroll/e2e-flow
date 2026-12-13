@@ -4,6 +4,7 @@ type Observation = {
   key: string
   flowIndex: number
   attemptIndex?: number
+  attemptKey?: string
   stepIndex?: number
   flow: string
   title: string
@@ -11,6 +12,7 @@ type Observation = {
   passed: boolean
   failure?: string
   capture?: Checkpoint
+  helperScreenId?: string
   screenshot?: string
 }
 
@@ -29,7 +31,7 @@ function occurrences<T>(items: T[], identify: (item: T) => string) {
   })
 }
 
-function observations(run: Run) {
+function observations(run: Run, attempted?: Set<string>) {
   const rows: Observation[] = []
   for (const [flowIndex, { item: flow, id }] of occurrences(run.flows, f => f.id).entries()) {
     if (!flow.attempts.length) rows.push({
@@ -39,24 +41,33 @@ function observations(run: Run) {
     })
     flow.attempts.forEach((attempt, index) => {
       const group = flow.attempts.length > 1 ? `${flow.name} · Attempt ${index + 1}` : flow.name
+      const attemptKey = JSON.stringify([id, index])
+      if (attempt.status !== 'skipped') attempted?.add(attemptKey)
+      let pending: { key: string; screenId?: string } | undefined
       for (const [stepIndex, { item: step, id: name }] of occurrences(attempt.steps, s => s.name).entries()) {
         const captures = occurrences(step.checkpoints, c => c.name)
+        // The runner flattens each checkpoint into the parent, browser.evaluate and a screenshot helper.
+        const parent = !captures.length && step.name === 'flow-checkpoint' ? pending : undefined
+        if (step.name !== 'browser.evaluate') pending = undefined
         const checkpointError = captures.length && step.status === 'failed' ? attempt.error : undefined
         const stepError = failure(step.status, step.error || checkpointError)
         const separate = step.screenshot && !captures.some(c => c.item.screenshot === step.screenshot)
         if (!captures.length || separate) rows.push({
           flowIndex, attemptIndex: index, stepIndex,
-          key: JSON.stringify([id, index, name]), flow: group, title: step.name,
+          key: parent ? JSON.stringify([parent.key, step.name]) : JSON.stringify([id, index, name]),
+          helperScreenId: parent?.screenId, flow: group, title: step.name,
           status: `${step.status} · ${step.durationMs} ms`, passed: step.status === 'passed',
           failure: stepError, screenshot: step.screenshot,
         })
         captures.forEach(({ item: capture, id: checkpoint }, i) => {
+          const key = JSON.stringify([id, index, name, checkpoint])
+          pending = { key, screenId: capture.screenId }
           rows.push({
             flowIndex, attemptIndex: index, stepIndex,
-            key: JSON.stringify([id, index, name, checkpoint]), flow: group,
+            key, attemptKey, flow: group,
             title: step.name === capture.name ? step.name : `${step.name} / ${capture.name}`,
             status: `${step.status} · ${step.durationMs} ms`, passed: step.status === 'passed',
-            failure: capture.error || (!separate && i === captures.length - 1 ? stepError : undefined),
+            failure: !separate && i === captures.length - 1 ? stepError : undefined,
             screenshot: capture.screenshot, capture,
           })
         })
@@ -64,7 +75,7 @@ function observations(run: Run) {
       const missingFailure = failure(attempt.status, attempt.error) && !attempt.steps.some(s => failure(s.status, s.error))
       if (!attempt.steps.length || attempt.screenshot || missingFailure) rows.push({
         flowIndex, attemptIndex: index,
-        key: JSON.stringify([id, index]), flow: group, title: 'Attempt result',
+        key: attemptKey, flow: group, title: 'Attempt result',
         status: `${attempt.status} · ${attempt.durationMs} ms`, passed: attempt.status === 'passed',
         failure: missingFailure ? failure(attempt.status, attempt.error) : undefined, screenshot: attempt.screenshot,
       })
@@ -99,11 +110,18 @@ function incompatible(run: Run, baseline?: Run) {
     return 'Viewport mismatch. Comparison unavailable.'
 }
 
-export function review(run: Run, baseline?: Run) {
+export function reviewRun(run: Run, baseline?: Run) {
   const problem = incompatible(run, baseline)
-  const references = new Map((!problem && baseline ? observations(baseline) : []).map(row => [row.key, row]))
-  return observations(run).map(row => {
-    const reference = references.get(row.key)
+  const approved = !problem && baseline ? observations(baseline) : []
+  const references = new Map(approved.map(row => [row.key, row]))
+  const attempted = new Set<string>()
+  const entries = observations(run, attempted).map(row => {
+    const match = references.get(row.key)
+    references.delete(row.key)
+    const approvedScreen = match?.capture?.screenId ?? match?.helperScreenId
+    const currentScreen = row.capture?.screenId ?? row.helperScreenId
+    const conflict = approvedScreen && currentScreen && approvedScreen !== currentScreen
+    const reference = conflict ? undefined : match
     const a = reference?.capture
     const b = row.capture
     const changes: ('Visual' | 'Motion' | 'Brand')[] = []
@@ -126,14 +144,27 @@ export function review(run: Run, baseline?: Run) {
     if (a?.brand && b?.brand) {
       if (brand.some(pair => pair.before !== pair.after)) changes.push('Brand')
     } else if (reference && (a?.brand || b?.brand)) gaps.push('brand')
-    const note = problem || (!reference ? 'No matching step or checkpoint in the baseline.' :
+    const comparison = problem || (conflict ? 'Screen mismatch. Comparison unavailable.' :
+      !reference ? 'No matching step or checkpoint in the baseline.' :
       gaps.length ? `Incomplete evidence: ${gaps.join(', ')}.` : '')
+    const note = [comparison, a?.error && `Approved evidence: ${a.error}`, b?.error && `Current evidence: ${b.error}`]
+      .filter(Boolean).join(' ')
     return { ...row, before: reference?.screenshot, after: row.screenshot, motion, brand, compare: !!reference, changes, note }
   })
+  // A selected subset of flows or a run with fewer retries has no corresponding attempt to compare.
+  const missing = approved.flatMap((row, index) =>
+    row.capture && row.attemptKey && attempted.has(row.attemptKey) && references.has(row.key)
+      ? [{ index, flow: row.flow, title: row.title }] : [])
+  return { entries, missing }
+}
+
+export function review(run: Run, baseline?: Run) {
+  return reviewRun(run, baseline).entries
 }
 
 export type Entry = ReturnType<typeof review>[number]
 
 export function runLabel(run: Run) {
-  return `${run.project} · ${new Date(run.startedAt).toLocaleString()} · ${run.status}`
+  const time = new Date(run.startedAt).toISOString().slice(0, 19).replace('T', ' ')
+  return `${run.project} · ${time} UTC · ${run.status}`
 }

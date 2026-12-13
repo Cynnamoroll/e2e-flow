@@ -3,6 +3,7 @@ import { review, type Entry } from './review'
 
 export type Visit = {
   flow: string
+  flowId: string
   attempt: number
   index: number
   title: string
@@ -16,8 +17,14 @@ export type Visit = {
 }
 
 export type GraphNode = { id: string; label: string; visits: Visit[]; runCount: number }
-export type GraphEdge = { from: string; to: string; action?: string; visits: Visit[]; runCount: number }
-export type GraphLane = { flow: string; attempt: number; status: Status; visits: Visit[] }
+export type GraphEdge = {
+  from: string
+  to: string
+  action?: string
+  visits: (Visit & { fromIndex: number })[]
+  runCount: number
+}
+export type GraphLane = { flow: string; flowId: string; attempt: number; status: Status; visits: Visit[] }
 export type Graph = {
   nodes: GraphNode[]
   edges: GraphEdge[]
@@ -28,6 +35,12 @@ export type Graph = {
 
 function edgeKey(from: string, to: string, action?: string) {
   return JSON.stringify([from, to, action])
+}
+
+export function edgeVisitIndex(edge: GraphEdge, destination: 'from' | 'to', selected?: number) {
+  const arrival = edge.visits.find(v => (destination === 'to' ? v.fromIndex : v.index) === selected)
+    ?? edge.visits[0]
+  return destination === 'to' ? arrival.index : arrival.fromIndex
 }
 
 function compatible(a: Run, b: Run) {
@@ -43,7 +56,7 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
   const rows = review(run, runs.find(item => item.id === baselineId))
   let lane: GraphLane
   let tagged = false
-  let previous: string | undefined
+  let previous: { id: string; index: number } | undefined
   let previousCapture: Entry | undefined
 
   rows.forEach((entry, index) => {
@@ -56,7 +69,7 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
       tagged = !!attempt?.steps.some(step => step.checkpoints.some(c => c.screenId))
       if (!tagged) {
         lane = {
-          flow: flow.name, attempt: (entry.attemptIndex ?? -1) + 1,
+          flow: flow.name, flowId: flow.id, attempt: (entry.attemptIndex ?? -1) + 1,
           status: attempt?.status ?? flow.status, visits: [],
         }
         lanes.push(lane)
@@ -65,7 +78,7 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
     if (!attempt) return
     const { screenId, action } = entry.capture ?? {}
     const visit: Visit = {
-      flow: flow.name, attempt: entry.attemptIndex! + 1, index,
+      flow: flow.name, flowId: flow.id, attempt: entry.attemptIndex! + 1, index,
       title: entry.title, screenshot: entry.screenshot, screenId, action,
       status: entry.stepIndex === undefined ? attempt.status : attempt.steps[entry.stepIndex].status,
       changes: entry.changes, failure: entry.failure,
@@ -94,15 +107,15 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
     }
     node.visits.push(visit)
     if (previous) {
-      const key = edgeKey(previous, screenId, action)
+      const key = edgeKey(previous.id, screenId, action)
       let edge = edges.get(key)
       if (!edge) {
-        edge = { from: previous, to: screenId, action, visits: [], runCount: 0 }
+        edge = { from: previous.id, to: screenId, action, visits: [], runCount: 0 }
         edges.set(key, edge)
       }
-      edge.visits.push(visit)
+      edge.visits.push({ ...visit, fromIndex: previous.index })
     }
-    previous = screenId
+    previous = { id: screenId, index }
   })
 
   // Only selected-run topology is drawn. Repeated visits or retries count once per run.

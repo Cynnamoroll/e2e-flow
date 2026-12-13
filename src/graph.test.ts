@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { Attempt, Checkpoint, Run, Step } from '../shared/schema'
-import { buildGraph } from './graph'
+import { buildGraph, edgeVisitIndex } from './graph'
+import MapView from './Map'
 
 const a = 'a'.repeat(64)
 const b = 'b'.repeat(64)
@@ -41,6 +44,67 @@ test('merges only explicit screens while retaining directed actions, cycles, ret
     ['cart', 'pay', 'Continue', 2], ['cart', 'pay', 'Express', 1], ['pay', 'cart', undefined, 1],
   ])
   assert.equal(graph.edges[0].visits[1].href, '#runs?run=current&step=6')
+})
+
+test('a repeated cart action retains both exact endpoints through retries and helper steps', () => {
+  const edit = { name: 'Edit quantity', screenId: 'edit', action: 'Edit quantity' }
+  const saved = { ...cart, action: 'Save changes', screenshot: b }
+  const current = run('loop', [attempt(step('Cart', cart))], [
+    attempt(step('Cart', cart), step('Edit', edit), step('wait'), step('Saved', saved)),
+    attempt(step('Cart', cart), step('Edit', edit), step('wait'), step('Saved', saved)),
+  ])
+  const { edges } = buildGraph(current, [current], null)
+  assert.equal(edges.length, 2)
+  const [toEditor, save] = edges
+  assert.equal(edgeVisitIndex(save, 'to'), 4)
+  assert.equal(edgeVisitIndex(save, 'to', 6), 8)
+  assert.equal(edgeVisitIndex(save, 'from', 8), 6)
+  assert.equal(edgeVisitIndex(toEditor, 'from', 6), 5)
+  assert.equal(edgeVisitIndex(toEditor, 'to', 1), 2)
+})
+
+test('a saved-cart deep link pins its screenshot, title and exact step before earlier failures', () => {
+  const current = run('loop', [attempt({ ...step('Cart', cart), status: 'failed' })], [
+    attempt(step('Cart', cart), step('Edit quantity', { name: 'Edit quantity', screenId: 'edit' }),
+      step('Saved cart', { ...cart, name: 'Saved cart', action: 'Save changes', screenshot: b })),
+  ])
+  function render(query: string) {
+    const route = `#map?run=loop&node=cart${query}`
+    return renderToStaticMarkup(createElement(MapView, { runs: [current], baselineId: null, route }))
+  }
+  for (const query of ['&visit=3', '&flow=Flow+1&visit=3']) {
+    const [canvas, inspector] = render(query).split('<aside')
+    assert.match(canvas, /aria-pressed="true" title="Inspect Saved cart"/)
+    assert.match(canvas, new RegExp(`hash=${b}`))
+    const first = inspector.split('</article>')[0]
+    assert.match(first, /<h2>Saved cart<\/h2>/)
+    assert.match(first, /aria-current="true"/)
+    assert.match(first, /Flow 1.*Step 4.*Save changes/)
+    assert.match(first, /href="#runs\?run=loop&amp;step=3"/)
+    assert.match(first, new RegExp(`hash=${b}`))
+  }
+  for (const query of ['', '&flow=Flow+0&visit=3']) {
+    const first = render(query).split('<aside')[1].split('</article>')[0]
+    assert.match(first, /Step 1/)
+    assert.doesNotMatch(first, /Saved cart/)
+  }
+})
+
+test('server renders without a browser and disambiguates same-name flows without breaking legacy links', () => {
+  const current = run('same-title', [attempt(step('Cart', cart), step('Pay', pay))],
+    [attempt(step('Cart', { ...cart, screenshot: b }), step('Pay', pay))])
+  current.flows.forEach(flow => { flow.name = 'Order' })
+  function render(route: string) {
+    return renderToStaticMarkup(createElement(MapView, { runs: [current], baselineId: null, route }))
+  }
+  const initial = render('')
+  assert.match(initial, /Order · flow-0/)
+  assert.match(initial, /Order · flow-1/)
+  assert.match(render('#map?flow=Order&node=cart'), /2 visits/)
+  const filtered = render('#map?flow=Order&flowId=flow-1&node=cart&visit=0')
+  assert.match(filtered, /1 visit/)
+  assert.match(filtered, /Step 3/)
+  assert.doesNotMatch(filtered, /Step 1|aria-current="true"/)
 })
 
 test('counts compatible runs once per observed node and edge without importing historical branches', () => {

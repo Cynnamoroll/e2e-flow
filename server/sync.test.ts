@@ -9,6 +9,7 @@ import { unzipSync } from 'fflate';
 import { upload } from '../extension/upload.js';
 import type { Run } from '../shared/schema.js';
 import { authorize, markDevRequest } from './auth.js';
+import { readAsset } from './assets.js';
 import { privateBlob } from './storage.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -256,6 +257,37 @@ test('manifest-last publication, retry, explicit baseline changes and portable Z
   process.env.E2E_FLOW_STORE_DIR = restored;
   assert.deepEqual(await all(), snapshot);
   assert.deepEqual(Buffer.from(await (await request(asset)).arrayBuffer()), png);
+});
+
+test('manifest validation sees a newly uploaded PNG even if Blob cached its initial miss', async () => {
+  let published = false;
+  let cached = false;
+  const reads: boolean[] = [];
+  const store = privateBlob({
+    async put() {
+      published = true;
+      return {} as never;
+    },
+    async get(key, options) {
+      assert.equal(options.access, 'private');
+      const useCache = options.useCache ?? true;
+      reads.push(useCache);
+      if (!published || key !== `assets/${hash}.png` || (useCache && !cached)) return null;
+      return { statusCode: 200, stream: new Response(new Uint8Array(png)).body } as never;
+    },
+    async list() { throw new Error('Unexpected list'); },
+  });
+  const key = `assets/${hash}.png`;
+  assert.equal(await store.read(key), null);
+  assert.deepEqual(reads.splice(0), [true, false]);
+  assert.equal(await store.create(key, png), true);
+  assert.deepEqual(await readAsset(store, hash), png);
+  assert.deepEqual(reads.splice(0), [true, false]);
+  cached = true;
+  assert.deepEqual(await readAsset(store, hash), png);
+  assert.deepEqual(reads.splice(0), [true]);
+  await assert.rejects(readAsset(store, '0'.repeat(64)), { status: 404 });
+  assert.deepEqual(reads, [true, false]);
 });
 
 test('Blob adapter uses private, immutable writes, uncached baseline reads and all list pages', async () => {

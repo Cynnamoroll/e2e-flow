@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { parseArgs } from 'node:util'
 import { markDevRequest } from './local.ts'
+import { localRequest } from './request.ts'
 
 export async function startLocal({ port = 0, dev = false } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid local port')
@@ -24,7 +25,7 @@ export async function startLocal({ port = 0, dev = false } = {}) {
         res.writeHead(403, { 'Cache-Control': 'private, no-store' }).end()
         return
       }
-      handle(req, res).catch(() => {
+      localRequest.run(req, () => handle(req, res)).catch(() => {
         if (res.headersSent) return res.destroy()
         res.writeHead(500, { 'Cache-Control': 'private, no-store' }).end()
       })

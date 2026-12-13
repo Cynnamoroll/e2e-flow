@@ -6,7 +6,7 @@ import Approval from './Approval'
 import Issues, { issueLink } from './Issues'
 import { Brand, Motion } from './Observations'
 import Visual from './Visual'
-import { review, runLabel, type Entry } from './review'
+import { review, reviewRun, runLabel, type Entry } from './review'
 
 type Props = {
   runs: Run[]
@@ -154,7 +154,7 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
   const run = params.has('run') ? runs.find(r => r.id === params.get('run')) : runs[0]
   if (!run) return <p className="empty">Run not found. <a href="#runs">See latest run</a></p>
   const map = mapHref ?? `#map?run=${encodeURIComponent(run.id)}`
-  const entries = review(run, baseline)
+  const { entries, missing } = reviewRun(run, baseline)
   const firstFailure = entries.findIndex(entry => entry.failure)
   const index = params.has('step') ? Number(params.get('step')) : firstFailure >= 0
     ? firstFailure : Math.max(0, entries.findIndex(isDistinctChange))
@@ -172,6 +172,12 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
           <span className="muted">{changed} changed</span>
         </div>
         <p className="meta">{run.id}</p>
+        {baseline && missing.length > 0 && <details key={`${run.id}:${baseline.id}`} className="meta">
+          <summary>Missing evidence: {missing.length} baseline checkpoint{missing.length === 1 ? '' : 's'}</summary>
+          {missing.map(item => <a className="reference" key={item.index} href={link(baseline.id, item.index)}>
+            {item.flow} / {item.title}<ArrowUpRight size={14}/>
+          </a>)}
+        </details>}
       </div>
       <div className="row">
         <a className="action" href={map}><ArrowLeft size={15}/>Back to map</a>

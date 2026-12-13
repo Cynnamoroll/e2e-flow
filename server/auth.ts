@@ -1,5 +1,5 @@
 import { createPublicKey, timingSafeEqual, verify } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { uploadLifetimeSeconds, uploadMessage } from '../shared/upload-signature.ts';
 import { isLocalRequest } from './local.ts';
 export { markDevRequest } from './local.ts';
@@ -30,22 +30,34 @@ function signedUpload(req: IncomingMessage, publicKey: string, bytes?: Buffer) {
   }
 }
 
-export function authorize(req: IncomingMessage, action: 'read' | 'write' | 'upload', bytes?: Buffer) {
+function authorizeOrigin(headers: IncomingHttpHeaders, req?: IncomingMessage) {
   const hosted = process.env.VERCEL === '1';
   if (hosted) {
     // Vercel Authentication is the identity boundary, not a caller-supplied header.
     if (process.env.E2E_FLOW_PROTECTED !== '1') return 503;
-  } else if (!isLocalRequest(req)) {
+  } else if (!req || !isLocalRequest(req) || req.headers.host !== headers.host) {
     return 403;
   }
 
-  const origin = `${hosted ? 'https' : 'http'}://${req.headers.host}`;
+  const origin = `${hosted ? 'https' : 'http'}://${headers.host}`;
   if (
-    (req.headers.origin !== undefined && req.headers.origin !== origin) ||
-    (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']))
+    (headers.origin !== undefined && headers.origin !== origin) ||
+    (headers['sec-fetch-site'] && !['same-origin', 'none'].includes(headers['sec-fetch-site']))
   ) return 403;
+  return 200;
+}
 
+export function authorizeRead(headers: IncomingHttpHeaders, req?: IncomingMessage) {
+  const status = authorizeOrigin(headers, req);
+  if (status !== 200) return status;
+  if (headers.authorization || headers['x-vercel-protection-bypass']) return 403;
+  return 200;
+}
+
+export function authorize(req: IncomingMessage, action: 'read' | 'write' | 'upload', bytes?: Buffer) {
   if (action === 'upload') {
+    const status = authorizeOrigin(req.headers, req);
+    if (status !== 200) return status;
     const publicKey = process.env.E2E_FLOW_UPLOAD_PUBLIC_KEY;
     if (publicKey !== undefined) return signedUpload(req, publicKey, bytes);
     const secret = process.env.E2E_FLOW_UPLOAD_TOKEN;
@@ -55,9 +67,10 @@ export function authorize(req: IncomingMessage, action: 'read' | 'write' | 'uplo
     return actual.length === expected.length && timingSafeEqual(actual, expected) ? 200 : 401;
   }
 
-  if (req.headers.authorization || req.headers['x-vercel-protection-bypass']) return 403;
+  const status = authorizeRead(req.headers, req);
+  if (status !== 200) return status;
   if (action === 'write' && (
-    req.headers.origin !== origin ||
+    req.headers.origin === undefined ||
     !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')
   )) return 403;
   return 200;

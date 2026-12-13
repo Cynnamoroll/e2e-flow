@@ -92,3 +92,50 @@ test('Runs and Issues group only passing helper steps with identical approved an
   assert.match(summary(), />3 changed</)
   assert.match(issues(), /Checkout \/ flow-checkpoint/)
 })
+
+test('missing probes remain visible without failing passing steps or hiding assertion errors', () => {
+  const current = run('current')
+  const baseline = run('reference')
+  const attempt = current.flows[0].attempts[0]
+  const step = attempt.steps[0]
+  const capture = step.checkpoints[0]
+  delete capture.motion
+  capture.error = 'motion probe missing'
+  const detail = render('#runs?run=current&step=0', current, baseline)
+  assert.match(detail, /0 failed/)
+  assert.match(detail, /motion probe missing/)
+  assert.match(detail, /Incomplete evidence: motion/)
+  assert.match(render('#issues', current, baseline), /No failures or changes found/)
+  step.status = attempt.status = 'failed'
+  attempt.error = 'Expected receipt total'
+  const issue = render('#issues', current, baseline)
+  assert.match(issue, /role="alert"[^>]*>Expected receipt total/)
+  assert.match(issue, /motion probe missing/)
+  step.error = 'Expected exactly one receipt'
+  assert.match(render('#issues', current, baseline), /role="alert"[^>]*>Expected exactly one receipt/)
+})
+
+test('run labels normalize the timestamp to UTC instead of using the rendering locale', () => {
+  const current = run('current')
+  current.startedAt = '2026-12-13T23:45:01.234-08:00'
+  assert.match(render('#runs', current), /Shop · 2026-12-14 07:45:01 UTC · passed/)
+})
+
+test('Runs links missing checkpoints to the approved attempt without adding current steps or issues', () => {
+  const baseline = run('reference')
+  const flow = baseline.flows[0]
+  const attempt = flow.attempts[0]
+  attempt.steps.push({ ...attempt.steps[0], name: 'Receipt', checkpoints: [{ name: 'Receipt', screenshot: 'e'.repeat(64) }] })
+  flow.attempts.push(structuredClone(attempt))
+  baseline.flows.push({ ...flow, id: 'other', name: 'Other' })
+  const current = run('current')
+  const result = render('#runs', current, baseline)
+  assert.match(result, /Missing evidence: 1 baseline checkpoint/)
+  assert.match(result, /href="#runs\?run=reference&amp;step=5"[^>]*>Checkout · Attempt 1 \/ Receipt/)
+  assert.match(result, /5 steps/)
+  assert.match(result, /0 failed/)
+  assert.match(result, /0 changed/)
+  assert.match(render('#issues', current, baseline), /No failures or changes found/)
+  assert.doesNotMatch(render('#runs', current, { ...baseline, browser: 'different' }), /Missing evidence:/)
+  assert.doesNotMatch(render('#runs?run=reference', current, baseline), /Missing evidence:/)
+})

@@ -64,7 +64,10 @@ const privateOptions = { access: 'private', addRandomSuffix: false } as const;
 export function privateBlob(sdk = { get, list, put }): Store {
   return {
     async read(key) {
-      const result = await sdk.get(key, { access: 'private', useCache: key !== baselineKey });
+      const useCache = key !== baselineKey;
+      let result = await sdk.get(key, { access: 'private', useCache });
+      // A cached miss from before the PUT can outlive the upload receipt.
+      if (!result && useCache) result = await sdk.get(key, { access: 'private', useCache: false });
       if (!result) return null;
       if (result.statusCode !== 200) throw new Error('Unexpected Blob response');
       return Buffer.from(await new Response(result.stream).arrayBuffer());

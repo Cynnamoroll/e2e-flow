@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Response } from 'playwright'
+import { startBrowserTest } from './browser'
+
+function privateResponse(response: Response | null) {
+  assert(response)
+  assert.equal(response.status(), 200)
+  const cache = response.headers()['cache-control'] ?? ''
+  assert.match(cache, /\bprivate\b/i)
+  assert.match(cache, /\bno-store\b/i)
+  assert.doesNotMatch(cache, /\b(public|s-maxage)\b/i)
+}
+
+test('private run history follows new uploads without interrupting inspection', async t => {
+  const { browser, origin, close } = await startBrowserTest('reviewer')
+  t.after(close)
+  const page = await browser.newPage({ colorScheme: 'light' })
+  page.setDefaultTimeout(5000)
+  const errors: string[] = []
+  const history = `${origin}/api/runs`
+  let reads = 0
+  let documents = 0
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('request', request => {
+    if (request.url() === history) reads++
+    if (request.isNavigationRequest()) documents++
+  })
+  const run = page.getByLabel('Choose run')
+  const latest = page.getByRole('link', { name: /new(?:er)? run|latest run/i })
+  const poll = () => page.clock.fastForward(10_000)
+  async function upload(n: number) {
+    const passed = { status: 'passed', durationMs: 20 }
+    const name = `Receipt ${n}`
+    const response = await fetch(history, {
+      method: 'POST', redirect: 'error',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.E2E_FLOW_UPLOAD_TOKEN}` },
+      body: JSON.stringify({
+        version: 1, id: `live-${n}`, project: 'Shop', startedAt: new Date(Date.UTC(2026, 0, n)).toISOString(), ...passed,
+        flows: [{ id: 'checkout', name: 'Checkout', status: 'passed', attempts: [{
+          ...passed, steps: [{ ...passed, name, checkpoints: [{ name, screenId: 'receipt' }] }],
+        }] }],
+      }),
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { runId: `live-${n}`, created: true })
+  }
+  async function selected(n: number) {
+    await page.getByText(`Receipt ${n}`, { exact: true }).first().waitFor()
+    assert.equal(await run.inputValue(), `live-${n}`)
+  }
+  // Headless Chromium keeps background tabs visible. Send both visibility signals together.
+  async function visibility(state: DocumentVisibilityState) {
+    await page.evaluate(value => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value })
+      Object.defineProperty(document, 'hidden', { configurable: true, value: value === 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, state)
+  }
+
+  await page.clock.install()
+  privateResponse(await page.goto(`${origin}/#runs`))
+  await page.getByText(/No runs yet/).waitFor()
+  await page.waitForFunction(() => document.title.startsWith('Runs'))
+  await upload(1)
+  const [response] = await Promise.all([page.waitForResponse(history), poll()])
+  privateResponse(response)
+  await selected(1)
+  await upload(2)
+  await poll()
+  await selected(2)
+  assert.equal(await latest.count(), 0)
+
+  await page.getByRole('link', { name: /Receipt 2/ }).click()
+  await page.getByRole('link', { name: 'Brand' }).click()
+  const inspection = page.url()
+  assert.match(inspection, /#runs\?run=live-2&step=0&view=Brand$/)
+  await upload(3)
+  await poll()
+  await latest.waitFor()
+  assert.equal(page.url(), inspection)
+  await selected(2)
+  assert.equal(await page.getByRole('link', { name: 'Brand' }).getAttribute('aria-current'), 'page')
+  await latest.click()
+  await selected(3)
+  await latest.waitFor({ state: 'hidden' })
+
+  await page.getByRole('link', { name: 'Map', exact: true }).click()
+  await page.getByRole('heading', { name: 'Journey map' }).waitFor()
+  await visibility('hidden')
+  const before = reads
+  await upload(4)
+  await page.clock.fastForward(20_000)
+  await selected(3)
+  assert.equal(reads, before, 'no background polling while hidden')
+  await visibility('visible')
+  await selected(4)
+  await upload(5)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await selected(5)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: /Receipt 5/ }).click()
+  const details = page.getByRole('complementary', { name: 'Screen details' })
+  await details.waitFor()
+  const screen = page.url()
+  await upload(6)
+  await poll()
+  await latest.waitFor()
+  assert.equal(page.url(), screen)
+  assert.equal(await run.inputValue(), 'live-5')
+  assert(await details.getByRole('heading', { name: 'Receipt 5' }).isVisible())
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.deepEqual(await page.evaluate(() =>
+    getComputedStyle(document.documentElement).colorScheme.split(' ').sort()), ['dark', 'only'])
+  await latest.click()
+  await selected(6)
+  await page.getByRole('link', { name: 'Runs', exact: true }).click()
+  await page.getByRole('button', { name: 'Approve as baseline' }).click()
+  const approval = page.getByRole('dialog')
+  await approval.getByText('live-6', { exact: true }).waitFor()
+  await upload(7)
+  await poll()
+  await run.locator('option[value="live-7"]').waitFor({ state: 'attached' })
+  assert(await approval.getByText('live-6', { exact: true }).isVisible())
+  await approval.getByRole('button', { name: 'Cancel' }).click()
+  await selected(6)
+  await latest.click()
+  await selected(7)
+  assert.equal(documents, 1, 'the original tab never reloaded')
+  assert.deepEqual(errors, [])
+
+  const initial = await browser.newPage({ javaScriptEnabled: false })
+  privateResponse(await initial.goto(origin))
+  assert(await initial.getByText('Receipt 7', { exact: true }).isVisible())
+  assert.equal(await initial.getByLabel('Choose run').inputValue(), 'live-7')
+  assert.equal(await initial.getByLabel('Choose run').getByRole('option').count(), 7)
+})

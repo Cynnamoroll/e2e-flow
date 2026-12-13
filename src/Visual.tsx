@@ -107,7 +107,8 @@ function Highlight({ before, after, gallery }: { before: string; after: string; 
         }
       }
       context.putImageData(output, 0, 0)
-      setSummary(`${changes.toLocaleString()} changed pixels · ${((changes / width / height) * 100).toFixed(2)}%`)
+      const percent = ((changes / width / height) * 100).toFixed(2)
+      setSummary(`${changes.toLocaleString()} changed pixels · ${percent}% · Exact RGBA (no runner tolerance)`)
     }
     compare().catch(() => {
       if (!cancelled) {

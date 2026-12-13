@@ -68,3 +68,51 @@ test('distinguishes missing observations from captured empty lists and matches a
   assert.equal(retry.before, undefined)
   assert.equal(retry.after, 'b'.repeat(64))
 })
+
+test('runner screenshot helpers follow their checkpoint across insertions, deletions and retries', () => {
+  function capture(name: string, hash: string) {
+    const screenshot = hash.repeat(64)
+    const data = { status: 'passed' as const, durationMs: 1 }
+    return [
+      { ...data, name, screenshot, checkpoints: [{ name, screenshot }] },
+      { ...data, name: 'browser.evaluate', checkpoints: [] },
+      { ...data, name: 'flow-checkpoint', screenshot, checkpoints: [] },
+    ]
+  }
+  const baseline = run('reference')
+  baseline.flows[0].attempts[0].steps = [...capture('Cart', 'a'), ...capture('Receipt', 'b')]
+  const current = structuredClone(baseline)
+  current.id = 'current'
+  current.flows[0].attempts[0].steps.splice(3, 0, ...capture('Review', 'c'))
+  for (const rows of [review(current, baseline), review(baseline, current)]) {
+    assert.deepEqual(rows.flatMap(row => row.changes), [])
+    assert.equal(rows.at(-1)?.before, 'b'.repeat(64))
+  }
+  const inserted = review(current, baseline)[5]
+  assert.equal(inserted.before, undefined)
+  assert.match(inserted.note, /No matching/)
+  current.flows[0].attempts.push({ status: 'passed', durationMs: 2, steps: capture('Receipt', 'd') })
+  assert.equal(review(current, baseline).at(-1)?.before, undefined)
+})
+
+test('conflicting tagged screens do not share evidence, including their screenshot helpers', () => {
+  function tagged(id: string, screenId?: string) {
+    const result = run(id)
+    const attempt = result.flows[0].attempts[0]
+    const point = attempt.steps[0].checkpoints[0]
+    point.screenId = screenId
+    point.screenshot = (id === 'current' ? 'c' : 'b').repeat(64)
+    attempt.steps[1] = { name: 'flow-checkpoint', status: 'passed', durationMs: 1, screenshot: point.screenshot, checkpoints: [] }
+    return result
+  }
+  const current = tagged('current', 'cart')
+  for (const row of review(current, tagged('reference', 'payment'))) {
+    assert.equal(row.compare, false)
+    assert.equal(row.before, undefined)
+    assert.deepEqual(row.changes, [])
+    assert.match(row.note, /screen/i)
+  }
+  for (const id of [undefined, 'cart']) {
+    assert.deepEqual(review(current, tagged('reference', id)).map(row => row.changes), [['Visual'], ['Visual']])
+  }
+})

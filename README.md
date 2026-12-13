@@ -6,35 +6,59 @@ Inspect browser journeys from `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Compare sc
 
 ## Run locally
 
-Use Node.js 24.8.0 or later in the 24.x line and npm. From the checkout:
+Use Node.js 24.8.0 or later in the 24.x line and npm. Run the commands below from the checkout or extracted `e2e-flow/` directory. You don't need a Vercel account.
+
+To try the pilot, create a private, untracked `.env.local` in this directory before starting the server. Set `E2E_FLOW_UPLOAD_TOKEN` to a secret generated from at least 32 random bytes. Both the server and runner read this file. Shell variables take precedence. Restart the server if you change the token. Never prefix a secret with `NEXT_PUBLIC_`. You can skip the token to browse existing local history.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [the dashboard](http://127.0.0.1:5173). Next.js serves the dashboard and API on loopback. No Vercel account is required. Don't expose the server through a tunnel or reverse proxy: local readers and editors on your computer are trusted.
+Open the URL printed by the launcher, normally [http://127.0.0.1:5173](http://127.0.0.1:5173). Next.js serves the dashboard and API on loopback. The token protects uploads, not local viewing or editing. Don't expose the server through a tunnel or reverse proxy.
 
-For a production build on your computer, run `npm run build` followed by `npm start`. Both `npm run dev` and `npm start` use the project's loopback launcher. Direct `next start` won't authorize local API calls. To change the port, append `-- --port 5174` to either start command and update the runner URL to match.
+For a local production build, stop the development server, run `npm run build`, then run `npm start`. Use the project's launchers, not `next dev` or `next start`: local history requires the launcher's loopback checks. To use another port, run `npm run dev -- --port 5174` or `npm start -- --port 5174` and change the runner URL to match.
 
-Before uploading a run locally, set `E2E_FLOW_UPLOAD_TOKEN` to the same high-entropy secret in the server and runner environments. Restart the server after changing it. You can use an untracked `.env.local`. Never prefix a secret with `NEXT_PUBLIC_`. Set `E2E_FLOW_STORE_DIR` to override `.e2e-flow/store` and `E2E_FLOW_BOARD_DIR` to override `.e2e-flow/board`.
+The server stores run history in `.e2e-flow/store` and local Board tasks in `.e2e-flow/board`. Set `E2E_FLOW_STORE_DIR` or `E2E_FLOW_BOARD_DIR` before launch to use a different directory.
 
 ## Sync a run
 
-To try the complete flow, start the local server as above with an upload token. In another terminal with the same token, run:
+Leave the server running. In a second terminal in the same directory, install Chromium for the web runner and point the pilot at your local server:
 
 ```sh
 npx e2e-web install chromium
-E2E_FLOW_URL=http://127.0.0.1:5173 npm run pilot
+export E2E_FLOW_URL=http://127.0.0.1:5173
+npm run pilot
 ```
 
-The pilot serves a synthetic shop on loopback, records a passing reference, then deliberately changes the receipt and total. The second run **should** fail its screenshot and text assertions. The pilot command checks both runner exit codes. Look for two `e2e-flow: uploaded` messages. Refresh the dashboard, approve the passing run, then select the failed run and **Checkout → Confirm**. The button changes from green to red and its animation changes from 220 ms to 650 ms.
+The pilot serves a synthetic shop on loopback. All three tests pass in the first run. The pilot then changes the receipt and total: the screenshot and text assertions **should fail** while the cart test still passes. The pilot checks the runner exit codes, not delivery. Look for two `e2e-flow: uploaded` messages.
 
-To instrument your tests, adapt [the runner configuration](examples/e2e.config.ts) and [the checkout test](examples/checkout.e2e.ts). Register `flowReporter` alongside existing reporters with a stable project, browser and viewport. Enable `observeMotion` in the web engine's `initScripts`. Call `await checkpoint({ app, browser }, 'Confirm')` at the point of interest, after the relevant browser events. The default selector `[data-flow]` samples computed foreground and background colors, fonts and image references. Pass a CSS selector as the third argument to change the sample. The probe samples up to 64 elements and 128 browser animation or transition events per interval. It doesn't inspect canvas or video internals.
+1. Open **Runs**. The two runs appear automatically. Select the passing run, review it, then choose **Approve as baseline** and **Confirm approval**.
+2. Select the failed run. In **Checkout**, open **Confirm** and choose **Highlight diff** to see where the receipt changed. The button changes from green to red.
+3. Open **Motion** to compare the approved 220 ms ease-out animation with the current 650 ms ease-in animation.
+
+## Follow incoming runs
+
+On the first request, Next.js checks read access before rendering private run history into the page. The dashboard checks for updates every 10 seconds while the tab is visible. It pauses those checks in hidden tabs and checks again when you return. You don't need to reload the page.
+
+**Map** and **Runs** follow the latest run by start time. If you select a run, screen, or step, the dashboard keeps your selection when a newer run arrives. Choose **View latest run** to switch when you're ready. Uploads never change the approved baseline.
+
+## Instrument your tests
+
+Adapt [the runner configuration](examples/e2e.config.ts) and [the checkout test](examples/checkout.e2e.ts). Register `flowReporter` alongside existing reporters with a stable project, browser, and viewport. The pilot sets `sync` from `PILOT_SYNC`. For your own runs, omit `sync` to upload by default or set `sync: false` to save bundles only.
+
+Enable `observeMotion` in the web engine's `initScripts`. Call `await checkpoint({ app, browser }, 'Confirm')` at the point of interest, after the relevant browser events. The default selector `[data-flow]` samples computed foreground and background colors, fonts and image references. Pass a CSS selector as the third argument to change the sample. The probe samples up to 64 elements and 128 browser animation or transition events per interval. It doesn't inspect canvas or video internals.
 
 Set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173` for local sync or your protected HTTPS origin for hosted sync. Don't include a path, query, credentials or fragment. Without an upload destination, use the saved bundles under `.e2e-flow/bundles/`.
 
-The uploader verifies SHA-256 hashes, sends each PNG, then publishes the run manifest. If an upload fails, correct the URL, credentials or connection and run `npm run retry -- RUN_ID` from the same directory. Replace `RUN_ID` with the bundle directory name. Each PNG and JSON manifest must fit within 4,000,000 bytes. For an oversized capture, reduce the viewport or amount of evidence and record a new run. Don't edit an existing bundle.
+## Troubleshoot missing runs
+
+The uploader verifies SHA-256 hashes, sends each PNG, then publishes the run manifest. Only published runs appear in the dashboard.
+
+- **Saved but not uploaded:** Check `E2E_FLOW_URL` in the runner terminal. Without a destination, the pilot saves local bundles only. If you see `e2e-flow: sync failed`, check the server URL, connection, and matching upload tokens. After correcting the settings, run `npm run retry -- RUN_ID` from the same directory. Replace `RUN_ID` with the directory name under `.e2e-flow/bundles/`. Look for `Uploaded` followed by the ID.
+- **Upload exceeds the size limit:** Each PNG and JSON manifest must fit within 4,000,000 bytes. Reduce the viewport or amount of evidence and record a new run. Don't edit an existing bundle.
+- **Uploaded but not visible:** Compare the runner URL with the dashboard origin. In **Runs**, check the run selector: an older run won't replace a newer one. For local history, check which `E2E_FLOW_STORE_DIR` the server uses.
+- **Run history unavailable:** The dashboard keeps the last known runs, if any, and retries automatically. Check that you used the loopback launcher locally. On Vercel, check your team sign-in and the project's private Blob access. Don't disable deployment protection to troubleshoot.
 
 ## Read the journey map
 
@@ -77,7 +101,7 @@ Choose **Export** to download `e2e-flow.zip` with `runs/`, referenced `assets/` 
 1. Create an empty, isolated project without automatic deployments. **Before the first deployment**, enable Vercel Authentication for **All Deployments**, including production and custom domains. If you can't verify that protection, stop. This prototype has no separate app sign-in.
 2. Connect a private Blob store to the intended environments. Grant the Vercel project read and write access through OIDC and set `BLOB_STORE_ID` to that store's ID. The Blob SDK uses the project's OIDC token with this ID. If you use `BLOB_READ_WRITE_TOKEN` instead, keep it server-side. Confirm the project identity also has Board access for the channel above. Never send either service's credentials to the browser.
 3. Set `E2E_FLOW_PROTECTED=1` only after verifying the protection settings. This flag is a deployment guard, not authentication. Anyone admitted by the deployment boundary can inspect runs, change baselines and edit Board tasks.
-4. Use the Next.js preset, `npm run build`, the default output directory and Node.js 24.x (at least 24.8.0). The dashboard uses the App Router in `app/` and Node.js API routes in `pages/api/`. Don't deploy a static export. Check that anonymous requests to the dashboard and API cannot access content on any domain.
+4. Use the Next.js preset, `npm run build`, the default output directory and Node.js 24.x (at least 24.8.0). The dashboard uses the App Router in `app/` and Node.js API routes in `pages/api/`. The initial page can contain private run data. Don't use a static export or a shared cache for page or API responses. Verify that anonymous requests can't read the page, its React Server Component payload, or the API on any domain.
 5. Configure [signed uploads](server/README.md#signed-uploads) from trusted CI. Keep the signing key and `VERCEL_AUTOMATION_BYPASS_SECRET` on the trusted runner, never in fork jobs, test output, links or client code. Don't disable deployment protection for the runner.
 
 Screenshots can expose typed text, personal data, access tokens and third-party content. Use synthetic accounts and mask sensitive elements before capture. Review test names, failure messages and exported data as private evidence. Never commit run bundles or credentials.

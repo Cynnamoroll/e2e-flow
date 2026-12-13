@@ -1,20 +1,22 @@
 import { ArrowRight, ArrowUpRight, BadgeCheck, CircleCheck, CircleDashed, CircleX, ImageOff, Maximize, Minus, Plus, X } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Run } from '../shared/schema'
-import { buildGraph, type GraphEdge, type GraphNode, type Visit } from './graph'
+import { buildGraph, edgeVisitIndex, type GraphEdge, type GraphNode, type Visit } from './graph'
 import { review, runLabel } from './review'
 import { asset, useViewer } from './Viewer'
 import { journeyGallery } from './Visual'
 
-type Props = { runs: Run[]; baselineId: string | null }
+type Props = { runs: Run[]; baselineId: string | null; route: string }
 type Point = { x: number; y: number }
 const width = 244
 const height = 208
 
-function mapLink(run: string, flow = '', node = '') {
+function mapLink(run: string, flow = '', node = '', visit?: number, flowId = '') {
   const params = new URLSearchParams({ run })
   if (flow) params.set('flow', flow)
+  if (flowId) params.set('flowId', flowId)
   if (node) params.set('node', node)
+  if (node && visit !== undefined) params.set('visit', String(visit))
   return `#map?${params}`
 }
 
@@ -94,6 +96,7 @@ function layout(nodes: GraphNode[], edges: GraphEdge[], vertical: boolean) {
 }
 
 type ShowCapture = (index: number) => void
+type SelectScreen = (id: string, visit?: number) => void
 
 function Preview({ visit, show }: { visit?: Visit; show: ShowCapture }) {
   const [broken, setBroken] = useState('')
@@ -113,8 +116,8 @@ function Status({ visits }: { visits: Visit[] }) {
   return <CircleDashed size={17} color="var(--muted)" aria-label={visits.map(v => v.status).join(', ')}/>
 }
 
-function Canvas({ nodes, edges, selected, select, show }: {
-  nodes: GraphNode[]; edges: GraphEdge[]; selected?: GraphNode; select: (id: string) => void; show: ShowCapture
+function Canvas({ nodes, edges, selected, pinned, select, show }: {
+  nodes: GraphNode[]; edges: GraphEdge[]; selected?: GraphNode; pinned?: Visit; select: SelectScreen; show: ShowCapture
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const drag = useRef<Point | null>(null)
@@ -176,22 +179,26 @@ function Canvas({ nodes, edges, selected, select, show }: {
           {plan.lines.map(({ actions, x, y }, i) =>
             <div className="map-actions" key={i} style={{ left: x, top: y }}>
               {actions.map((edge, j) => <button key={j} className="map-edge"
-                title={`${edge.action || 'Observed'} · ${edge.runCount} runs`} onClick={() => select(edge.to)}>
+                title={`${edge.action || 'Observed'} · ${edge.runCount} runs`}
+                onClick={() => select(edge.to, edgeVisitIndex(edge, 'to', pinned?.index))}>
                 {edge.action || 'Observed'}
               </button>)}
             </div>)}
           {nodes.map(node => {
-            const { id, visits, label } = node
+            const current = node === selected ? pinned : undefined
+            const visits = current ? [current] : node.visits
+            const id = node.id
+            const label = current?.title ?? node.label
             const changes = [...new Set(visits.flatMap(v => v.changes))]
-            const preview = visits.find(v => v.screenshot && v.failure) ?? visits.find(v => v.screenshot)
+            const preview = current ?? visits.find(v => v.screenshot && v.failure) ?? visits.find(v => v.screenshot)
             return <div key={id} className="map-card" style={{ left: plan.positions.get(id)!.x, top: plan.positions.get(id)!.y, width, height }}
               onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover('')}>
-              <button className="map-node map-name" aria-pressed={id === selected?.id} title={`Inspect ${label}`} onClick={() => select(id)}>
+              <button className="map-node map-name" aria-pressed={id === selected?.id} title={`Inspect ${label}`} onClick={() => select(id, current?.index)}>
                 <strong>{label}</strong><Status visits={visits}/>
               </button>
               <Preview visit={preview} show={show}/>
               <span className="map-caption">
-                {changes.length ? <span className="map-change">{changes.join(' · ')}</span> :
+                {current ? <span>Step {current.index + 1}</span> : changes.length ? <span className="map-change">{changes.join(' · ')}</span> :
                   <span>{visits.length} {visits.length === 1 ? 'visit' : 'visits'}</span>}
                 <span>{node.runCount} {node.runCount === 1 ? 'run' : 'runs'}</span>
               </span>
@@ -209,54 +216,68 @@ function Canvas({ nodes, edges, selected, select, show }: {
   </div>
 }
 
-function Details({ node, edges, nodes, select, runCount, show }: {
-  node: GraphNode; edges: GraphEdge[]; nodes: GraphNode[]; select: (id: string) => void; runCount: number; show: ShowCapture
+function Details({ node, edges, nodes, pinned, select, runCount, show }: {
+  node: GraphNode; edges: GraphEdge[]; nodes: GraphNode[]; pinned?: Visit; select: SelectScreen; runCount: number; show: ShowCapture
 }) {
   const close = useRef<HTMLButtonElement>(null)
-  const visits = node.visits.toSorted((a, b) => Number(!!b.failure) - Number(!!a.failure))
+  const visits = node.visits.filter(v => v !== pinned).sort((a, b) => Number(!!b.failure) - Number(!!a.failure))
+  const active = pinned ?? visits[0]
   useLayoutEffect(() => { close.current?.focus() }, [node.id])
+  function visitCard(visit: Visit) {
+    return <article key={visit.index} className="map-visit" aria-current={visit === pinned || undefined}>
+      <div className="map-name"><strong>{visit.flow}</strong><Status visits={[visit]}/></div>
+      <div className="muted">Attempt {visit.attempt} · Step {visit.index + 1} · {visit.status}</div>
+      <p>{visit.title}{visit.action && visit.title !== visit.action && ` · ${visit.action}`}</p>
+      {visit.failure && <p className="message bad">{visit.failure}</p>}
+      {!!visit.changes.length && <div className="row">
+        {visit.changes.map(view => <a key={view} className="map-change" href={`${visit.href}&view=${view}`}>{view}</a>)}
+      </div>}
+      <a href={visit.href} className="action">Open step <ArrowUpRight size={15}/></a>
+      <Preview visit={visit} show={show}/>
+    </article>
+  }
   return <aside className="map-details" aria-label="Screen details">
     <div className="map-detail-head">
       <div>
-        <h2>{node.label}</h2>
+        <h2>{pinned?.title ?? node.label}</h2>
         <span className="muted">Seen in {node.runCount} of {runCount} compatible runs</span>
       </div>
       <button className="action" ref={close} onClick={() => select('')} aria-label="Close details"><X size={16}/></button>
     </div>
-    {edges.filter(e => e.from === node.id || e.to === node.id).map((edge, i) => {
-      const id = edge.from === node.id ? edge.to : edge.from
+    {pinned && visitCard(pinned)}
+    {edges.map((edge, i) => (['from', 'to'] as const).map(end => {
+      if (edge[end === 'to' ? 'from' : 'to'] !== node.id) return null
+      const id = edge[end]
       const label = nodes.find(n => n.id === id)?.label
-      return <button key={i} className="map-neighbor" onClick={() => select(id)}>
-        {edge.from === node.id ? 'To' : 'From'} {label} · {edge.action || 'Observed'} · {edge.runCount}/{runCount} runs
+      return <button key={`${i}:${end}`} className="map-neighbor" onClick={() => select(id, edgeVisitIndex(edge, end, active.index))}>
+        {end === 'to' ? 'To' : 'From'} {label} · {edge.action || 'Observed'} · {edge.runCount}/{runCount} runs
       </button>
-    })}
-    <h3 className="label">{node.visits.length} {node.visits.length === 1 ? 'visit' : 'visits'}</h3>
-    {visits.map(visit =>
-      <article key={visit.index} className="map-visit">
-        <div className="map-name"><strong>{visit.flow}</strong><Status visits={[visit]}/></div>
-        <div className="muted">Attempt {visit.attempt} · Step {visit.index + 1} · {visit.status}</div>
-        <p>{visit.title}{visit.action && visit.title !== visit.action && ` · ${visit.action}`}</p>
-        {visit.failure && <p className="message bad">{visit.failure}</p>}
-        {!!visit.changes.length && <div className="row">
-          {visit.changes.map(view => <a key={view} className="map-change" href={`${visit.href}&view=${view}`}>{view}</a>)}
-        </div>}
-        <a href={visit.href} className="action">Open step <ArrowUpRight size={15}/></a>
-        <Preview visit={visit} show={show}/>
-      </article>
-    )}
+    }))}
+    {!!visits.length && <h3 className="label">{visits.length} {pinned && 'other '}{visits.length === 1 ? 'visit' : 'visits'}</h3>}
+    {visits.map(visitCard)}
     <p className="muted">Open a step to review evidence or create a bug on Board.</p>
   </aside>
 }
 
-function RunMap({ run, runs, baselineId }: Props & { run: Run }) {
-  const params = new URLSearchParams(location.hash.split('?')[1])
+function RunMap({ run, runs, baselineId, route }: Props & { run: Run }) {
+  const params = new URLSearchParams(route.split('?')[1])
   const flow = params.get('flow') || ''
+  const flowId = params.get('flowId') || ''
+  const names = new Map<string, number>()
+  for (const f of run.flows) names.set(f.name, (names.get(f.name) ?? 0) + 1)
+  const options = run.flows.map(f => ({
+    flow: f.name, flowId: names.get(f.name)! > 1 ? f.id : '',
+  }))
+  // Old links filtered by display name alone, including all flows sharing that name.
+  if (flow && !flowId && (names.get(flow) ?? 0) > 1) options.push({ flow, flowId: '' })
+  const choice = (name: string, id: string) => id ? JSON.stringify([name, id]) : name
   const graph = useMemo(() => buildGraph(run, runs, baselineId), [run, runs, baselineId])
-  const matches = (visit: Visit) => !flow || visit.flow === flow
+  const matches = (v: Pick<Visit, 'flow' | 'flowId'>) => flowId ? v.flowId === flowId : !flow || v.flow === flow
   const nodes = graph.nodes.map(node => ({ ...node, visits: node.visits.filter(matches) })).filter(n => n.visits.length)
-  const edges = graph.edges.filter(edge => edge.visits.some(matches))
-  const lanes = graph.lanes.filter(lane => !flow || lane.flow === flow)
+  const edges = graph.edges.map(edge => ({ ...edge, visits: edge.visits.filter(matches) })).filter(e => e.visits.length)
+  const lanes = graph.lanes.filter(matches)
   const selected = nodes.find(node => node.id === params.get('node'))
+  const pinned = selected?.visits.find(v => String(v.index) === params.get('visit'))
   const visits = [...nodes.flatMap(n => n.visits), ...lanes.flatMap(l => l.visits), ...graph.issues.filter(matches)]
   const failures = visits.filter(v => v.failure)
   const changes = visits.filter(v => v.changes.length)
@@ -269,9 +290,15 @@ function RunMap({ run, runs, baselineId }: Props & { run: Run }) {
     const { items, first, count } = journeyGallery({ run, entries, index })
     open(items, first + count - 1)
   }
-  function select(id: string) {
+  function select(id: string, visit?: number) {
     if (!id) container.current?.querySelector<HTMLButtonElement>('.map-node[aria-pressed=true]')?.focus()
-    location.hash = mapLink(run.id, flow, id)
+    location.hash = mapLink(run.id, flow, id, visit, flowId)
+  }
+  function filterFlow(index: number) {
+    const next = options[index]
+    const keep = pinned && (!next || (next.flowId ? pinned.flowId === next.flowId : next.flow === pinned.flow))
+    location.hash = mapLink(run.id, next?.flow, keep ? selected?.id : '', keep ? pinned.index : undefined, next?.flowId)
+    setFilter('')
   }
   return <div className="map-view" ref={container} onKeyDown={e => {
     if (e.key === 'Escape' && selected) select('')
@@ -289,9 +316,11 @@ function RunMap({ run, runs, baselineId }: Props & { run: Run }) {
     </div>
     <div className="map-panel panel">
       <div className="map-toolbar">
-        <select aria-label="Filter by flow" value={flow} onChange={e => { location.hash = mapLink(run.id, e.target.value); setFilter('') }}>
+        <select aria-label="Filter by flow" value={choice(flow, flowId)} onChange={e => filterFlow(e.target.selectedIndex - 1)}>
           <option value="">All flows</option>
-          {[...new Set(run.flows.map(f => f.name))].map(name => <option key={name}>{name}</option>)}
+          {options.map((f, i) => <option key={i} value={choice(f.flow, f.flowId)}>
+            {f.flow}{f.flowId ? ` · ${f.flowId}` : (names.get(f.flow) ?? 0) > 1 ? ' (all)' : ''}
+          </option>)}
         </select>
         <div className="muted">{nodes.length} screens · {edges.length} transitions</div>
         <div className="map-filters">
@@ -304,8 +333,9 @@ function RunMap({ run, runs, baselineId }: Props & { run: Run }) {
         </div>
       </div>
       {!!nodes.length && <div className="map-workspace">
-        <Canvas key={flow} {...{ nodes, edges, selected, select, show }}/>
-        {selected && <Details key={selected.id} node={selected} {...{ nodes, edges, select, show }} runCount={graph.runCount}/>}
+        <Canvas key={choice(flow, flowId)} {...{ nodes, edges, selected, pinned, select, show }}/>
+        {selected && <Details key={`${selected.id}:${pinned?.index}`} node={selected}
+          {...{ nodes, edges, pinned, select, show }} runCount={graph.runCount}/>}
       </div>}
       {(filter || !!issues.length) && <div className="map-issues">
         <span className="label">{filter ? `${filter} steps` : 'Other step issues'}</span>
@@ -335,9 +365,9 @@ function RunMap({ run, runs, baselineId }: Props & { run: Run }) {
   </div>
 }
 
-export default function MapView({ runs, baselineId }: Props) {
-  const id = new URLSearchParams(location.hash.split('?')[1]).get('run')
+export default function MapView({ runs, baselineId, route }: Props) {
+  const id = new URLSearchParams(route.split('?')[1]).get('run')
   const run = id ? runs.find(r => r.id === id) : runs[0]
   if (!run) return <p className="empty">Run not found. <a href="#map">See latest run</a></p>
-  return <RunMap key={run.id} {...{ run, runs, baselineId }}/>
+  return <RunMap key={run.id} {...{ run, runs, baselineId, route }}/>
 }
