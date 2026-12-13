@@ -3,8 +3,9 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { unzipSync } from 'fflate'
-import type { Locator } from 'playwright'
+import type { Locator, Page } from 'playwright'
 import { startBrowserTest } from '../tests/browser'
+import { checkMotion, checkScope, checkTrace, openDraft, reviewFailures } from '../tests/refinement'
 import { root, upload } from '../extension/upload'
 import { runIdSchema, runSchema } from '../shared/schema'
 
@@ -17,10 +18,22 @@ test('production dashboard journey', async t => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 930 } })
   const page = await context.newPage()
   const errors: string[] = []
-  page.on('pageerror', error => errors.push(error.message))
+  function watchErrors(tab: Page) {
+    tab.on('pageerror', error => errors.push(error.message))
+    tab.on('console', message => {
+      if (message.type() !== 'error') return
+      const hydration = /hydrat(?:e|ing|ion)|Minified React error #(?:418|419|421|422|423|424|425)\b/i.exec(message.text())
+      if (hydration) errors.push(`Hydration error: ${hydration[0]} on ${new URL(tab.url()).hash.split('?')[0] || 'Map'}`)
+    })
+  }
+  watchErrors(page)
+  let boardWrites = 0
+  page.on('request', request => {
+    if (request.url() === `${origin}/api/board` && request.method() === 'POST') boardWrites++
+  })
   page.setDefaultTimeout(8000)
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  const link = (name: string) => page.getByRole('link', { name })
+  const link = (name: string) => page.getByRole('link', { name, exact: true })
   const run = page.getByLabel('Choose run')
   async function verifyTheme() {
     const colors: string[][] = []
@@ -31,11 +44,13 @@ test('production dashboard journey', async t => {
         return {
           darkOS: matchMedia('(prefers-color-scheme: dark)').matches,
           scheme: getComputedStyle(document.documentElement).colorScheme,
+          accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
           fills: [...controls].map(node => getComputedStyle(node).backgroundColor),
         }
       })
       assert.equal(result.darkOS, colorScheme === 'dark')
       assert.deepEqual(result.scheme.split(' ').sort(), ['dark', 'only'])
+      assert.equal(result.accent.toLowerCase(), '#b9a5ff')
       for (const fill of result.fills) {
         assert(fill === 'rgba(0, 0, 0, 0)' || fill.match(/\d+/g)!.every(value => Number(value) < 80), fill)
       }
@@ -152,6 +167,7 @@ test('production dashboard journey', async t => {
   await verifyTheme()
   await button('Cancel').click()
   const peer = await browser.newPage()
+  watchErrors(peer)
   peer.setDefaultTimeout(8000)
   await peer.goto(origin + '#runs')
   await peer.getByText(`Baseline: ${passed}`).waitFor()
@@ -168,8 +184,24 @@ test('production dashboard journey', async t => {
   await verifyTheme()
   const nodes = page.locator('.map-node')
   const details = page.getByRole('complementary', { name: 'Screen details' })
+  async function waitForMapImages() {
+    // The hidden phone path also contains a lazy image that Chromium never starts on desktop.
+    await page.waitForFunction(() => {
+      const images = document.querySelectorAll<HTMLImageElement>('.map-card .map-preview img')
+      return images.length === 5 && [...images].every(image => image.complete && image.naturalWidth)
+    })
+  }
   const pilot = runSchema.parse(JSON.parse(await readFile(join(root, failed, 'run.json'), 'utf8')))
   const tagged = pilot.flows[0].attempts[0].steps.some(step => step.checkpoints.some(c => c.screenId))
+  async function checkReview() {
+    await t.test(`Review all failed steps from Map (${page.viewportSize()!.width}px)`, async () => {
+      const writes = boardWrites
+      await reviewFailures(page, failed, capture)
+      assert.equal(boardWrites, writes, 'Canceling a draft must not submit it')
+    })
+    await page.goto(origin + '/')
+    await page.getByRole('heading', { name: 'Journey map' }).waitFor()
+  }
   async function checkSavedCart() {
     const cart = pilot.flows.find(flow => flow.name === 'Cart is available')
     const captures = cart?.attempts[0].steps.flatMap(step => step.checkpoints)
@@ -210,6 +242,13 @@ test('production dashboard journey', async t => {
     await details.waitFor({ state: 'hidden' })
   }
   if (tagged) {
+    const peerStep = peer.locator('.rail .step[aria-current=step]')
+    await peerStep.and(peer.locator('[href*="step=33"]')).waitFor()
+    for (const [control, step] of [['Next', 18], ['Next', 37], ['Previous', 18]] as const) {
+      await peer.getByRole('button', { name: `${control} failure`, exact: true }).click()
+      await peerStep.and(peer.locator(`[href*="step=${step - 1}"]`)).waitFor()
+    }
+    await checkReview()
     await page.getByText('5 screens · 5 transitions').waitFor()
     assert.equal(await nodes.count(), 5)
     const labels = await page.locator('.map-edge').allTextContents()
@@ -220,13 +259,14 @@ test('production dashboard journey', async t => {
     assert.notEqual(await plane.evaluate(node => getComputedStyle(node).transform), scale)
     await button('Zoom out').click()
     await button('Fit map').click()
-    await page.evaluate(() => Promise.all([...document.images].map(img => img.decode())))
+    await waitForMapImages()
     await capture('map')
     await view(page.locator('.map-card .map-preview').first(), 'viewer-map')
     assert.equal(await details.count(), 0)
     await checkCartTransition()
     await page.getByLabel('Filter by flow').selectOption('Cart is available')
     await page.getByText('3 screens · 3 transitions').waitFor()
+    await checkScope(page)
     await nodes.filter({ hasText: 'Review cart' }).click()
     await details.getByText('2 visits').waitFor()
     await view(details.locator('button.map-preview').first())
@@ -241,7 +281,7 @@ test('production dashboard journey', async t => {
     assert.equal(page.url(), mapUrl)
     await page.getByLabel('Filter by flow').selectOption('')
     await nodes.filter({ hasText: 'Confirm' }).click()
-    await details.getByText(/expected: text "\$24\.00"/).waitFor()
+    await details.getByText(/Expected \$24\.00, saw \$42\.00/).waitFor()
     await capture('map-details')
     await page.keyboard.press('Escape')
     await details.waitFor({ state: 'hidden' })
@@ -255,18 +295,55 @@ test('production dashboard journey', async t => {
   const issueList = page.locator('.issueList')
   const issueRows = issueList.locator('.issueRow')
   await issueList.waitFor()
-  assert.match(await issueRows.first().innerText(), /expect\.toHaveScreenshot/)
-  await page.locator('.issueDetail').getByText(/expect.toHaveScreenshot/).waitFor()
-  await capture('issues')
-  await view(issueList.locator('.issueThumb').first(), 'viewer-issues', 'Current', /expect\.toHaveScreenshot/)
+  const assertion = issueList.locator(`.issueRow[href*="step=${tagged ? 17 : 9}"]`)
+  const plain = issueList.locator(`.issueRow[href*="step=${tagged ? 36 : 13}"]`)
+  const confirm = issueList.locator(`.issueRow[href*="step=${tagged ? 14 : 6}"]`)
+  if (tagged) {
+    assert.match(await issueRows.first().innerText(), /Receipt total \/ Confirm/)
+    await page.locator('.issuePath').getByText(/Step 34/).waitFor()
+    assert.equal(await issueRows.count(), 14)
+    const summary = await page.locator('main').innerText()
+    assert.match(summary, /3 failed/i)
+    assert.match(summary, /13 changed/i)
+    assert.match(summary, /Changed only\s*11|11 changed only/i)
+    assert.match(summary, /2 both failed and changed/i)
+    await capture('issues')
+    await link('Show on Map').click()
+    await page.locator('.map-view').waitFor()
+    const selection = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+    assert.equal(selection.get('visit'), '33')
+    assert.equal(selection.get('node'), 'receipt')
+    assert.equal(selection.get('flow'), 'Receipt total')
+    await page.goBack()
+    await page.locator('.issuePath').getByText(/Step 34/).waitFor()
+    await button('Next failure').click()
+    await page.locator('.issuePath').getByText(/Step 18/).waitFor()
+    await button('Next failure').click()
+    await page.locator('.issuePath').getByText(/Step 37/).waitFor()
+    await button('Previous failure').click()
+    await page.locator('.issuePath').getByText(/Step 18/).waitFor()
+  } else {
+    assert.match(await issueRows.first().innerText(), /18,?079 pixels/)
+    await capture('issues')
+  }
+  await page.locator('.issueDetail').getByText(/18,?079 pixels/).waitFor()
+  await view(issueList.getByRole('button', { name: /View screenshot: Checkout \/ Receipt screenshot/ }),
+    'viewer-issues', 'Current', /expect\.toHaveScreenshot/)
+  await page.getByLabel('Filter by run').selectOption('')
+  await page.waitForURL(url => url.hash === '#issues?scope=all')
+  await page.getByLabel('Filter by run').selectOption(failed)
+  await page.waitForURL(url => url.hash === `#issues?run=${failed}`)
   const search = page.getByLabel('Search issues')
   await search.fill('no such issue')
   await page.getByText('No matching issues.').waitFor()
   await search.fill('Checkout')
-  await page.getByLabel('Filter by run').selectOption(failed)
+  await assertion.waitFor()
   await page.getByLabel('Filter issues').selectOption('Motion')
+  await page.locator('.issueRow[href*="kind=Motion"]').first().waitFor()
   assert.equal(await issueRows.count(), 1)
+  if (tagged) await checkMotion(page, failed)
   await button('Clear filters').click()
+  await plain.waitFor()
   const header = page.locator('.issueFilters')
   const top = await header.evaluate(node => node.getBoundingClientRect().top)
   await issueList.evaluate(node => { node.scrollTop = node.scrollHeight })
@@ -274,21 +351,32 @@ test('production dashboard journey', async t => {
   await issueRows.last().focus()
   await page.keyboard.press('Home')
   await issueRows.first().and(page.locator('[aria-current]')).waitFor()
-  await page.locator('.issueRow').filter({ hasText: 'Receipt total / getByTestId' }).click()
-  await page.getByRole('alert').filter({ hasText: '$42.00' }).waitFor()
+  await plain.click()
+  await plain.and(page.locator('[aria-current=true]')).waitFor()
+  const selectedStep = tagged ? 37 : 14
+  await page.locator('.issuePath .issueStep').filter({ hasText: new RegExp(`Step ${selectedStep}(?!\\d)`) }).waitFor()
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('step'), String(selectedStep - 1))
+  await page.locator('.issueDetail').getByRole('alert').filter({ hasText: /\$24\.00.*\$42\.00/ }).waitFor()
+  assert.equal(await page.locator('.issueDetail').getByRole('navigation', { name: 'Evidence' }).count(), 0)
+  const runner = page.getByText('Runner details', { exact: true })
+  await runner.click()
+  await page.locator('.issueDetail').getByText(/expect\.toHaveText failed/).waitFor()
   await link('Open in Runs').click()
   await page.locator('.workspace').waitFor()
+  if (tagged) await checkTrace(page)
   await link('Issues').click()
-  await page.locator('.issueRow').filter({ hasText: 'expect.toHaveScreenshot' }).click()
+  await assertion.click()
   await link('Open in Runs').click()
   await page.locator('.workspace').waitFor()
-  await page.getByRole('alert').filter({ hasText: 'pixels' }).waitFor()
+  await runner.click()
+  await page.locator('.workspace').getByText(/expect\.toHaveScreenshot failed/).waitFor()
+  await runner.click()
   await page.getByAltText('Current screenshot').first().waitFor()
   await button('Highlight diff').click()
   await page.getByText(/changed pixels/).waitFor()
   await capture('assertion')
   await link('Issues').click()
-  await page.locator('.issueRow').filter({ hasText: 'Checkout / Confirm' }).click()
+  await confirm.click()
   await link('Open in Runs').click()
   await page.locator('.workspace').waitFor()
   await page.getByAltText('Approved screenshot').first().waitFor()
@@ -323,11 +411,18 @@ test('production dashboard journey', async t => {
   assert(Object.keys(archive).some(path => path.startsWith('assets/')))
   await link('Motion').click()
   const original = page.url()
-  await button('Create bug').click()
+  const manualTitle = await openDraft(page, failed, tagged ? 14 : 6, 'Motion')
   await page.getByText(/Local only/).waitFor()
   await verifyTheme()
+  const cards = page.getByRole('article')
+  assert.equal(await cards.count(), 2)
+  assert.equal(await cards.getByText('Unassigned', { exact: true }).count(), 2)
+  assert.equal(await cards.locator('[data-kind=Bug]').count(), 2)
+  assert.equal(boardWrites, 0, 'Reviewing evidence and inspecting a draft must not write to Board')
   await button('Create card').click()
-  await page.getByRole('button', { name: /Edit Checkout/ }).click()
+  await button(`Edit ${manualTitle}`).click()
+  assert.equal(await cards.count(), 3)
+  assert.equal(boardWrites, 1)
   await verifyTheme()
   await page.getByLabel('Assignee').selectOption('reviewer')
   await page.locator('select[name="status"]').selectOption('In progress')
@@ -336,11 +431,9 @@ test('production dashboard journey', async t => {
   await capture('board')
   await peer.getByRole('link', { name: 'Board' }).click()
   await peer.getByText('@reviewer').waitFor()
-  const popup = peer.waitForEvent('popup')
-  await peer.getByRole('link', { name: 'Open link' }).click()
-  const reopened = await popup
-  await reopened.getByText(/650 ms · ease-in/).waitFor()
-  assert.equal(reopened.url(), original)
+  await peer.getByRole('article').filter({ hasText: '@reviewer' }).getByRole('link', { name: 'Open evidence' }).click()
+  await peer.getByText(/650 ms · ease-in/).waitFor()
+  assert.equal(peer.url(), original)
   await page.setViewportSize({ width: 390, height: 844 })
   for (const url of [origin + '#board', original, origin + '#issues', origin + '#map']) {
     await page.goto(url)
@@ -349,8 +442,13 @@ test('production dashboard journey', async t => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Mobile overflow: ${url}`)
   }
   if (tagged) {
+    await checkReview()
+    await page.setViewportSize({ width: 360, height: 800 })
+    await checkReview()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await button('View all paths').click()
     await button('Fit map').click()
-    await page.evaluate(() => Promise.all([...document.images].map(img => img.decode())))
+    await waitForMapImages()
     await capture('map-mobile')
     await view(page.locator('.map-card .map-preview').first(), 'viewer-mobile')
     await checkCartTransition()
@@ -380,9 +478,17 @@ test('production dashboard journey', async t => {
     await capture('map-mobile-details')
   }
   await link('Issues').click()
+  if (tagged) {
+    await page.locator('.issuePath .issueStep').filter({ hasText: /Step 34(?!\d)/ }).waitFor()
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('step'), '33')
+    assert(!await issueList.isVisible())
+    await link('Back to issues').click()
+  }
   await issueList.waitFor()
   await page.getByLabel('Filter by run').selectOption(failed)
   await page.getByLabel('Filter issues').selectOption('Changed')
+  await page.locator('.issueRow[href*="kind=Changed"]').first().waitFor()
+  if (tagged) assert.equal(await issueRows.count(), 13)
   await issueList.evaluate(node => { node.scrollTop = node.scrollHeight })
   const previousTop = await issueList.evaluate(node => node.scrollTop)
   await capture('issues-mobile')

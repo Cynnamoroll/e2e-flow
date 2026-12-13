@@ -164,6 +164,39 @@ export function review(run: Run, baseline?: Run) {
 
 export type Entry = ReturnType<typeof review>[number]
 
+export function failureIndices(entries: Entry[], indices: Iterable<number> = entries.keys()) {
+  const mapped: number[] = []
+  const unmapped: number[] = []
+  for (const index of indices) {
+    const entry = entries[index]
+    if (entry.failure) {
+      const group = entry.capture?.screenId ? mapped : unmapped
+      group.push(index)
+    }
+  }
+  return [...mapped, ...unmapped]
+}
+
+export function precedingCheckpoint(entries: Entry[], index: number) {
+  const { flowIndex, attemptIndex } = entries[index]
+  for (let i = index - 1; i >= 0; i--) {
+    const item = entries[i]
+    if (item.flowIndex !== flowIndex || item.attemptIndex !== attemptIndex) break
+    if (item.capture) return i
+  }
+  return -1
+}
+
+export function isDistinctChange(entry: Entry, index: number, steps: Entry[]) {
+  if (!entry.changes.length) return false
+  // The runner reports the checkpoint's screenshot again as a child step.
+  if (entry.title === 'flow-checkpoint' && entry.passed && !entry.failure && !entry.capture) {
+    const parent = steps[precedingCheckpoint(steps, index)]
+    if (parent && parent.before === entry.before && parent.after === entry.after) return false
+  }
+  return true
+}
+
 export function runLabel(run: Run) {
   const time = new Date(run.startedAt).toISOString().slice(0, 19).replace('T', ' ')
   return `${run.project} · ${time} UTC · ${run.status}`

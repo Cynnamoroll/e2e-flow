@@ -97,3 +97,5 @@ node --import tsx extension/retry.ts RUN_ID
 ```
 
 Replace `RUN_ID` with the printed directory name. In this checkout, `npm run retry -- RUN_ID` does the same thing. A failed retry exits nonzero. HTTP 413 retains the bundle: each raw PNG and manifest must fit within 4,000,000 bytes. Reduce the viewport or evidence volume and record a new run rather than editing the bundle. Keep bundles private and remove them after verification according to your retention policy. Probe files live under the test project's `.e2e-flow/probes/`; the retry command doesn't need them.
+
+`Run uploaded. Board bugs pending` means the dashboard saved your failed report, but couldn't confirm all automatic bugs. Retry the same bundle with the command above. The retry exits nonzero while bugs are pending. It doesn't duplicate bugs, reset their status, or assign them. Each new failed run gets its own bugs, so keep the original run ID when retrying.

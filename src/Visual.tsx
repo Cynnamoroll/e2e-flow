@@ -64,69 +64,73 @@ function Shot({ items, index }: { items: ViewerItem[]; index: number }) {
   </figure>
 }
 
+export async function drawDiff(surface: HTMLCanvasElement, before: string, after: string) {
+  try {
+    const [approved, current] = await Promise.all([before, after].map(async hash => {
+      const img = new Image()
+      img.src = asset(hash)
+      await img.decode()
+      return img
+    }))
+    const { width, height } = current
+    if (width !== approved.width || height !== approved.height) {
+      return `Incompatible dimensions: ${approved.width} × ${approved.height} vs ${width} × ${height}. Use Compare.`
+    }
+    surface.width = width
+    surface.height = height
+    const context = surface.getContext('2d')!
+    function pixels(img: HTMLImageElement) {
+      context.clearRect(0, 0, width, height)
+      context.drawImage(img, 0, 0)
+      return context.getImageData(0, 0, width, height)
+    }
+    const previous = pixels(approved).data
+    const output = pixels(current)
+    const data = output.data
+    let changes = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] !== previous[i] || data[i + 1] !== previous[i + 1] ||
+          data[i + 2] !== previous[i + 2] || data[i + 3] !== previous[i + 3]) {
+        changes++
+        data.set([243, 20, 100, 255], i)
+      } else {
+        const light = 100 + (data[i] + data[i + 1] + data[i + 2]) / 5
+        data[i] = data[i + 1] = data[i + 2] = light
+      }
+    }
+    context.putImageData(output, 0, 0)
+    const percent = ((changes / width / height) * 100).toFixed(2)
+    return `${changes.toLocaleString()} changed pixels · ${percent}% · Exact RGBA (no runner tolerance)`
+  } catch {
+    surface.width = 0
+    return 'Could not compare these screenshots. Check that both images are available.'
+  }
+}
+
+export function diffGallery(gallery: ReturnType<typeof journeyGallery>, diff: HTMLCanvasElement, summary: string) {
+  const { items, first, count } = gallery
+  const index = first + count
+  const withDiff = items.slice()
+  withDiff.splice(index, 0, {
+    ...items[index - 1], label: 'Highlighted differences', role: 'diff',
+    detail: `${summary} · ${items[index - 1].detail}`, diff,
+  })
+  return { items: withDiff, index }
+}
+
 function Highlight({ before, after, gallery }: { before: string; after: string; gallery: ReturnType<typeof journeyGallery> }) {
   const open = useViewer()
   const canvas = useRef<HTMLCanvasElement>(null)
   const [summary, setSummary] = useState('Comparing screenshots…')
   useEffect(() => {
     const surface = canvas.current!
-    let cancelled = false
-    async function compare() {
-      const [approved, current] = await Promise.all([before, after].map(async hash => {
-        const img = new Image()
-        img.src = asset(hash)
-        await img.decode()
-        return img
-      }))
-      if (cancelled) return
-      const { width, height } = current
-      if (width !== approved.width || height !== approved.height) {
-        setSummary(`Incompatible dimensions: ${approved.width} × ${approved.height} vs ${width} × ${height}. Use Compare.`)
-        return
-      }
-      surface.width = width
-      surface.height = height
-      const context = surface.getContext('2d')!
-      function pixels(img: HTMLImageElement) {
-        context.clearRect(0, 0, width, height)
-        context.drawImage(img, 0, 0)
-        return context.getImageData(0, 0, width, height)
-      }
-      const previous = pixels(approved).data
-      const output = pixels(current)
-      const data = output.data
-      let changes = 0
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i] !== previous[i] || data[i + 1] !== previous[i + 1] ||
-            data[i + 2] !== previous[i + 2] || data[i + 3] !== previous[i + 3]) {
-          changes++
-          data.set([243, 20, 100, 255], i)
-        } else {
-          const light = 100 + (data[i] + data[i + 1] + data[i + 2]) / 5
-          data[i] = data[i + 1] = data[i + 2] = light
-        }
-      }
-      context.putImageData(output, 0, 0)
-      const percent = ((changes / width / height) * 100).toFixed(2)
-      setSummary(`${changes.toLocaleString()} changed pixels · ${percent}% · Exact RGBA (no runner tolerance)`)
-    }
-    compare().catch(() => {
-      if (!cancelled) {
-        surface.width = 0
-        setSummary('Could not compare these screenshots. Check that both images are available.')
-      }
+    drawDiff(surface, before, after).then(result => {
+      if (canvas.current === surface) setSummary(result)
     })
-    return () => { cancelled = true }
   }, [before, after])
   function expand() {
-    const { items, first, count } = gallery
-    const index = first + count
-    const withDiff = items.slice()
-    withDiff.splice(index, 0, {
-      ...items[index - 1], label: 'Highlighted differences', role: 'diff',
-      detail: `${summary} · ${items[index - 1].detail}`, diff: canvas.current!,
-    })
-    open(withDiff, index)
+    const { items, index } = diffGallery(gallery, canvas.current!, summary)
+    open(items, index)
   }
   return <figure className="shot">
     <figcaption aria-live="polite"><span className="legend"/>{summary}</figcaption>

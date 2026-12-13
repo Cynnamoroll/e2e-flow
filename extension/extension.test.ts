@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -14,6 +16,46 @@ import { checkpoint } from './checkpoint.ts'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 const hash = digest(png)
 const timeout = () => AbortSignal.timeout(5000)
+
+test('reporter and retry CLI distinguish pending Board bugs from an upload failure', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'flow-reporter-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await symlink(resolve('node_modules'), join(cwd, 'node_modules'), 'dir')
+  const ids: string[] = []
+  const server = createServer(async (req, res) => {
+    assert.equal(req.url, '/api/runs')
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const run = JSON.parse(Buffer.concat(chunks).toString())
+    assert.equal(run.status, 'failed')
+    ids.push(run.id)
+    res.end(JSON.stringify({ runId: run.id, boardPending: true, error: 'private message' }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close() })
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'test',
+    E2E_FLOW_URL: `http://127.0.0.1:${address.port}`,
+    E2E_FLOW_UPLOAD_TOKEN: randomBytes(32).toString('hex'),
+  }
+  const exec = (args: string[]) => promisify(execFile)(process.execPath, ['--import', 'tsx', ...args], { cwd, env })
+  const { stderr } = await exec(['--input-type=module', '-e', `
+    import { flowReporter } from ${JSON.stringify(new URL('./reporter.ts', import.meta.url).href)}
+    const run = { status: 'failed', startedAt: '2026-01-01T00:00:00Z', results: [], serialGroups: [] }
+    await flowReporter({project:'fixture'}).onRunFinished({report:{run}}, AbortSignal.timeout(5000))
+  `])
+  const [id] = ids
+  assert(id)
+  const warning = `Run uploaded. Board bugs pending; retry: node --import tsx extension/retry.ts ${id}`
+  assert(stderr.includes(warning))
+  assert.doesNotMatch(stderr, /sync failed|private message/)
+  await assert.rejects(exec([resolve('extension/retry.ts'), id]), { code: 1, stderr: `${warning}\n` })
+  assert.deepEqual(ids, [id, id])
+  assert.equal(JSON.parse(await readFile(join(cwd, root, id, 'run.json'), 'utf8')).id, id)
+})
 
 test('invalid map labels fail before capture without echoing the submitted value', async () => {
   const fixtures = {} as Parameters<typeof checkpoint>[0]

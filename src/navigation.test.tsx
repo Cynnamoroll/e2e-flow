@@ -139,3 +139,64 @@ test('Runs links missing checkpoints to the approved attempt without adding curr
   assert.doesNotMatch(render('#runs', current, { ...baseline, browser: 'different' }), /Missing evidence:/)
   assert.doesNotMatch(render('#runs?run=reference', current, baseline), /Missing evidence:/)
 })
+
+test('Runs folds routine steps in order without hiding failures or losing a deep-linked child', () => {
+  const candidate = run('candidate')
+  const trace = render('#runs', candidate)
+  assert.deepEqual([...trace.matchAll(/class="step" href="#runs\?run=candidate&amp;step=(\d+)"/g)].map(m => m[1]), ['0', '1', '2', '3', '4'])
+  const folded = trace.match(/<details class="trace-steps".*?<\/details>/)?.[0] ?? ''
+  assert.match(folded, /2 runner steps/)
+  assert.match(folded, /browser\.evaluate.*flow-checkpoint/)
+  assert.doesNotMatch(folded, /receipt|total|open=""/)
+  assert.match(trace, /Failure 1 of 2/)
+  const active = render('#runs?run=candidate&step=1', candidate)
+  assert.match(active, /class="trace-steps" open=""/)
+  assert.match(active, /step=1" aria-current="step"/)
+  const flow = candidate.flows[0]
+  flow.attempts.push(structuredClone(flow.attempts[0]))
+  candidate.flows.push({ ...flow, id: 'other' })
+  const scoped = render('#runs?run=candidate&flow=Checkout&flowId=other', candidate)
+  assert.match(scoped, /Checkout · Attempt 2/)
+  assert.match(scoped, /10 steps/)
+  assert.match(scoped, /step=13&amp;flow=Checkout&amp;flowId=other" aria-current="step"/)
+  assert.doesNotMatch(scoped, /class="step" href="#runs\?run=candidate&amp;step=3&amp;/)
+})
+
+test('Issues keeps filtered evidence and links only the selected mapped or unmapped occurrence', () => {
+  const current = run('candidate')
+  const steps = current.flows[0].attempts[0].steps
+  steps[0].checkpoints[0].screenId = 'receipt'
+  steps[0].status = 'failed'
+  steps[0].error = 'expect.toHaveText failed\nexpected: text "$24.00"\nobserved: text "$42.00" (match count 1)'
+  const filtered = render('#issues?run=candidate&step=0&kind=Motion&q=Checkout', current)
+  assert.match(filtered, /Checkout: expected \$24\.00, saw <span class="observed">\$42\.00/)
+  assert.match(filtered, /Motion timeline/)
+  assert.match(filtered, /#map\?run=candidate&amp;flow=Checkout&amp;node=receipt&amp;visit=0&amp;review=1&amp;view=Motion/)
+  assert.match(filtered, /#issues\?run=candidate&amp;step=0&amp;view=Visual&amp;kind=Motion&amp;q=Checkout/)
+  const explicit = render('#issues?run=candidate&step=0&view=Visual&kind=Motion', current)
+  assert.match(explicit, /Highlight diff/)
+  assert.doesNotMatch(explicit, /Motion timeline/)
+  const plain = render('#issues?run=candidate&step=4', current)
+  assert.match(plain, /#map\?run=candidate&amp;flow=Checkout&amp;step=4/)
+  assert.doesNotMatch(plain, /node=receipt|aria-label="Evidence"/)
+  assert.match(plain, /Runner details/)
+  assert.match(plain, /Draft bug/)
+})
+
+test('Issues and Runs review tagged failures first, then unmapped failures in original order', () => {
+  const current = run('candidate')
+  const steps = current.flows[0].attempts[0].steps
+  const mapped = structuredClone(steps[0])
+  mapped.status = 'failed'
+  mapped.checkpoints[0].screenId = 'receipt'
+  steps.splice(4, 0, mapped)
+  const issues = render('#issues', current)
+  const rows = [...issues.matchAll(/class="issueRow" href="#issues\?run=candidate&amp;step=(\d+)"/g)]
+  assert.deepEqual(rows.map(m => m[1]), ['4', '3', '5', '0'])
+  const initial = render('#runs', current)
+  assert.match(initial, /step=4" aria-current="step"/)
+  assert.match(initial, /Failure 1 of 3/)
+  assert.match(render('#runs?run=candidate&step=3', current), /Failure 2 of 3/)
+  assert.match(render('#runs?run=candidate&step=5', current), /Failure 3 of 3/)
+  assert.deepEqual([...initial.matchAll(/class="step" href="#runs\?run=candidate&amp;step=(\d+)"/g)].map(m => m[1]), ['0', '1', '2', '3', '4', '5'])
+})

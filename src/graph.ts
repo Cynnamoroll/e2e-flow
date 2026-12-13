@@ -1,5 +1,5 @@
 import type { Run, Status } from '../shared/schema'
-import { review, type Entry } from './review'
+import { failureIndices, isDistinctChange, review, type Entry } from './review'
 
 export type Visit = {
   flow: string
@@ -26,11 +26,35 @@ export type GraphEdge = {
 }
 export type GraphLane = { flow: string; flowId: string; attempt: number; status: Status; visits: Visit[] }
 export type Graph = {
+  entries: Entry[]
   nodes: GraphNode[]
   edges: GraphEdge[]
   lanes: GraphLane[]
   issues: Visit[]
   runCount: number
+}
+
+export type FlowScope = { flow: string; flowId: string }
+
+export function matchesFlow(scope: FlowScope, item: FlowScope) {
+  return scope.flowId ? item.flowId === scope.flowId : !scope.flow || item.flow === scope.flow
+}
+
+export function scopeGraph(graph: Graph, run: Run, scope: FlowScope) {
+  const matches = (item: FlowScope) => matchesFlow(scope, item)
+  const nodes = graph.nodes.map(node => ({ ...node, visits: node.visits.filter(matches) })).filter(n => n.visits.length)
+  const edges = graph.edges.map(edge => ({ ...edge, visits: edge.visits.filter(matches) })).filter(e => e.visits.length)
+  const lanes = graph.lanes.filter(matches)
+  const indices: number[] = []
+  let changed = 0
+  // Use review rows, not graph visits: failures can precede any screen or even an attempt.
+  graph.entries.forEach((entry, index, entries) => {
+    const { name, id } = run.flows[entry.flowIndex]
+    if (!matches({ flow: name, flowId: id })) return
+    indices.push(index)
+    if (isDistinctChange(entry, index, entries)) changed++
+  })
+  return { nodes, edges, lanes, failures: failureIndices(graph.entries, indices), changed }
 }
 
 function edgeKey(from: string, to: string, action?: string) {
@@ -57,7 +81,6 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
   let lane: GraphLane
   let tagged = false
   let previous: { id: string; index: number } | undefined
-  let previousCapture: Entry | undefined
 
   rows.forEach((entry, index) => {
     const flow = run.flows[entry.flowIndex]
@@ -65,7 +88,6 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
     const prior = rows[index - 1]
     if (prior?.flowIndex !== entry.flowIndex || prior.attemptIndex !== entry.attemptIndex) {
       previous = undefined
-      previousCapture = undefined
       tagged = !!attempt?.steps.some(step => step.checkpoints.some(c => c.screenId))
       if (!tagged) {
         lane = {
@@ -89,17 +111,11 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
       return
     }
     if (!screenId) {
-      const duplicate = entry.title === 'flow-checkpoint' && entry.passed && !entry.capture &&
-        previousCapture && previousCapture.before === entry.before && previousCapture.after === entry.after
-      if (entry.failure || (entry.changes.length && !duplicate)) issues.push(visit)
+      if (entry.failure || isDistinctChange(entry, index, rows)) issues.push(visit)
       // A checkpoint with unknown identity breaks the chain. Ordinary runner operations do not.
-      if (entry.capture) {
-        previous = undefined
-        previousCapture = entry
-      }
+      if (entry.capture) previous = undefined
       return
     }
-    previousCapture = entry
     let node = nodes.get(screenId)
     if (!node) {
       node = { id: screenId, label: entry.capture!.name, visits: [], runCount: 0 }
@@ -138,5 +154,5 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
     }
     for (const item of observed) item.runCount++
   }
-  return { nodes: [...nodes.values()], edges: [...edges.values()], lanes, issues, runCount: counted.size }
+  return { entries: rows, nodes: [...nodes.values()], edges: [...edges.values()], lanes, issues, runCount: counted.size }
 }

@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, resolve, sep } from 'node:path'
 import type { Reporter, Report } from 'e2e'
 import { checkpointSchema, runSchema, type Run, type Attempt, type Step } from '../shared/schema.ts'
-import { digest, root, settings, upload, reason } from './upload.ts'
+import { boardWarning, digest, root, settings, upload, reason } from './upload.ts'
 
 type Result = Report['run']['results'][number]
 type RecordAttempt = Result['attempts'][number]
@@ -120,8 +120,9 @@ export function flowReporter(options: Options): Reporter {
       console.error(`e2e-flow: saved ${bundle.dir}`)
       if (options.sync === false) return
       try {
-        await upload(bundle.dir, await settings(), signal)
-        console.error(`e2e-flow: uploaded ${bundle.run.id}`)
+        const { boardPending } = await upload(bundle.dir, await settings(), signal)
+        if (boardPending) console.warn(`e2e-flow: ${boardWarning(bundle.run.id)}`)
+        else console.error(`e2e-flow: uploaded ${bundle.run.id}`)
       } catch (error) {
         console.error(`e2e-flow: sync failed (${reason(error)}); retry: node --import tsx extension/retry.ts ${bundle.run.id}`)
       }

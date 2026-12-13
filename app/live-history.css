@@ -1,7 +1,7 @@
 .live-history {
   position: fixed;
   z-index: 5;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: calc(16px + var(--bottom-nav));
   left: 50%;
   transform: translateX(-50%);
 }

@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { runSchema } from '../shared/schema'
+import { bugDraft, failureSummary, failureTitle } from './failure'
 import { review } from './review'
 
 const step = {
@@ -115,4 +116,28 @@ test('conflicting tagged screens do not share evidence, including their screensh
   for (const id of [undefined, 'cart']) {
     assert.deepEqual(review(current, tagged('reference', id)).map(row => row.changes), [['Visual'], ['Visual']])
   }
+})
+
+test('summaries use observed runner facts, not guesses about ambiguous or negated assertions', () => {
+  const text = 'expect.toHaveText failed\nlocator: getByTestId("total")\nexpected: text "$24.00"\nobserved: text "$42.00" (match count 1)'
+  assert.equal(failureSummary(text), 'Expected $24.00, saw $42.00')
+  assert.equal(failureSummary(text.replace('count 1', 'count 2')), 'expect.toHaveText failed')
+  assert.equal(failureSummary(text.replace('expected: text', 'expected: not text')), 'expect.toHaveText failed')
+  assert.equal(failureTitle('getByTestId("total")', text), 'Total assertion')
+  assert.equal(failureTitle('Confirm', text), 'Confirm')
+  assert.equal(failureSummary('expect.toHaveScreenshot failed\n18079 pixels (3.3% of the image) differ from snapshots/file.png'), '18,079 pixels differ')
+  assert.equal(failureTitle('screen vs receipt.png'), 'Receipt screenshot')
+  assert.equal(failureSummary('Service unavailable\nat example.ts:12'), 'Service unavailable')
+})
+
+test('manual Board drafts preserve exact evidence links without raw assertion or user-supplied text', () => {
+  const entry = review(run('candidate'))[0]
+  entry.failure = 'expect.toHaveText failed\nobserved: private input'
+  entry.flow = 'private flow'
+  entry.title = 'private label'
+  assert.deepEqual(bugDraft('candidate', 3, entry, 'Motion'), {
+    title: 'Text assertion failed · Step 4',
+    description: 'Run candidate, step 4. Attempt 1.',
+    url: '/#runs?run=candidate&step=3&view=Motion',
+  })
 })

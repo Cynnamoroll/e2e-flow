@@ -1,63 +1,139 @@
-#root:has(.issueWorkspace) { height: 100dvh; display: flex; flex-direction: column }
-.content:has(.issueWorkspace) { width: 100%; min-height: 0; flex: 1; padding-block: 16px }
-.issueWorkspace {
-  display: grid; grid-template-columns: clamp(336px, 29vw, 426px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr); height: 100%; gap: 16px;
+#root:has(.issueWorkspace) { height: calc(100dvh - var(--bottom-nav, 0px)); display: flex; flex-direction: column }
+.content:has(.issueWorkspace) {
+  display: flex; flex-direction: column; width: 100%; min-height: 0; flex: 1;
+  padding-block: 0 22px;
 }
-.issueList, .issueDetail { overflow-y: auto; overscroll-behavior: contain }
+.issueWorkspace {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(342px, 27.5vw, 426px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr); column-gap: 18px;
+}
+.issueHeading, .issueCounts, .issueCounts span, .issueGroup, .issueSearch, .issuePager, .issuePath {
+  display: flex; align-items: center;
+}
+.issueHeading { grid-area: 1 / 1 / 2 / -1; flex-wrap: wrap; gap: 12px 20px; padding-block: 20px }
+.issueHeading h1 { font-size: 25px }
+.issueRun, .issueFilters select, .issueSearch {
+  border: 1px solid var(--outline); border-radius: 8px; background: var(--panel);
+  min-width: 0; font-size: 13px; font-weight: 510; padding-inline: 10px; min-height: 36px;
+}
+.issueRun {
+  display: flex; align-items: center; position: relative; max-width: min(100%, 425px);
+  gap: 10px; white-space: nowrap; color: var(--muted); font-weight: 460;
+}
+.issueRun strong { overflow: hidden; text-overflow: ellipsis; color: var(--ink) }
+.issueRun select { position: absolute; inset: 0; width: 100%; opacity: 0 }
+.issueRun:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px }
+.issueStatus { text-transform: capitalize }
+.issueStatus[data-status="failed"] { color: var(--danger) }
+.issueStatus[data-status="passed"] { color: var(--success) }
+.issueCounts { margin-left: auto; font-size: 13px; gap: 6px 15px; flex-wrap: wrap }
+.issueCounts span { gap: 6px; font-weight: 580; color: var(--danger) }
+.issueCounts span:nth-child(2), .issueGroup.changed, .issuePath .badge:not(.bad) { color: var(--warning) }
+.issueCounts span:last-child {
+  color: var(--muted); font-weight: 450; border-left: 1px solid var(--outline); padding-left: 15px;
+}
+.issueCounts strong { color: var(--ink) }
+.issueList, .issueDetail { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin }
+.issueList { scroll-padding-top: 112px }
 .issueFilters {
   position: sticky; top: 0; z-index: 1; background: var(--panel);
-  border-bottom: 1px solid var(--line); padding: 12px; display: grid; gap: 8px;
+  padding: 15px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
 }
-.issueFilters .section { margin: 0; gap: 6px }
-.issueFilters h1 { font-size: 19px }
-.issueFilters .row { flex-wrap: nowrap; gap: 8px }
-.issueFilters :is(input, select) {
-  background: var(--bg); border: 1px solid var(--outline); border-radius: 6px;
-  font-size: 13px; padding: 6px 8px; min-width: 0; width: 100%;
+.issueSearch { gap: 8px; background: var(--bg); color: var(--muted) }
+.issueSearch input {
+  background: transparent; border: 0; padding: 0; flex: 1; min-width: 0;
+  font-size: 14px; color: var(--ink); font-weight: 430; min-height: 34px;
 }
-.issueFilters select:first-child { width: 44%; flex-shrink: 0 }
-.issueFilters button, .issueBack { color: var(--accent); font-size: 13px }
+.issueSearch button, .issueBack { color: var(--accent); font-size: 13px }
+.issueSearch button { min-height: 32px }
+.issueFilters .row { flex-wrap: nowrap }
+.issueFilters select { flex: 1; background: var(--raised) }
+.issueGroup {
+  font-size: 13px; font-weight: 620; gap: 8px; background: var(--bg); border-block: 1px solid var(--line);
+  min-height: 38px; padding-inline: 16px; color: var(--danger);
+}
+.issueGroup span { font: 12px var(--mono); color: var(--muted) }
 .issueItem {
-  display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: center;
-  padding-inline: 12px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent;
+  display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 11px; align-items: center;
+  padding-inline: 12px 15px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent;
 }
 .issueItem:hover { background: var(--raised) }
 .issueItem:has([aria-current]) { background: var(--soft); border-left-color: var(--accent) }
-.issueItem .issueRow { min-width: 0; gap: 7px; padding: 9px 0; font-size: 13px; scroll-margin-block: 145px 8px }
+.issueItem .issueRow { min-width: 0; min-height: 68px; gap: 8px; padding: 10px 0; font-size: 13px }
 .issueItem .issueRow:hover { background: transparent }
-.issueItem .issueRow strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.issueItem .issueRow small { float: right; margin-left: 4px; color: var(--muted); font: 11px/19px var(--mono) }
-.issueItem .issueRow p { font-size: 12px }
-.issueThumb, .issueText { height: 41px; border-radius: 5px; background: var(--bg); display: grid; place-items: center }
+.issueItem .issueRow strong {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 610; letter-spacing: -.15px;
+}
+.issueItem .issueRow small { text-align: right; color: var(--muted); white-space: nowrap; font: 11px/19px var(--mono) }
+.issueRow[aria-current] :is(strong, small) { color: var(--accent) }
+.issueItem .issueRow p { font-size: 12px; margin-top: 3px }
+.issueThumb, .issueText { height: 38px; border-radius: 5px; background: var(--raised); display: grid; place-items: center }
 .issueThumb { overflow: hidden; cursor: zoom-in }
-.issueThumb img { width: 100%; height: 41px; object-fit: contain }
+.issueThumb img { width: 100%; height: 38px; object-fit: contain }
 .issueThumb:hover { outline: 2px solid var(--accent) }
 .issueText { color: var(--muted) }
-.issueDetail { min-width: 0; --pad: 18px }
-.issueDetail .detailHead { padding-top: 14px }
-.issueDetail .label { overflow-wrap: anywhere }
-.issueDetail .message { margin-block: 10px; padding: 8px 12px }
-.issueDetail .detailHead:not(.plain) .message { max-height: 104px; overflow: auto }
-.issueDetail .tabs { height: 40px; margin-top: 6px }
-.issueDetail .frame img, .issueDetail canvas { max-height: clamp(175px, calc(100dvh - 496px), 54vh) }
+.issueDetail { min-width: 0; --pad: clamp(14px, 1.6vw, 22px) }
+.issueDetail .step-review { --inset: clamp(14px, 1.25vw, 18px) }
 .issueBack { display: none }
-.issueContext { padding: 10px var(--pad); font-size: 12px; background: var(--raised); overflow-wrap: anywhere }
+.issueContext {
+  padding: 12px var(--pad); min-height: 56px; font-size: 13px; color: var(--muted);
+  background: var(--raised); border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.issuePath { flex-wrap: wrap; gap: 6px 10px }
+.issuePath strong { color: var(--ink); font-weight: 610 }
+.issuePath .badge { border-radius: 6px }
+.issueStep {
+  display: flex; align-items: center; gap: 12px;
+  border-left: 1px solid var(--outline); padding-left: 12px;
+}
+.issueStep a { display: flex; align-items: center; gap: 3px; text-decoration: none }
+.issueStep a:hover { text-decoration: underline }
+.issuePager { gap: 9px; margin-left: auto; font-size: 12px }
+.issuePager button {
+  width: 30px; height: 30px; border: 1px solid var(--outline); color: var(--ink);
+  border-radius: 6px; display: grid; place-items: center;
+}
+.issuePager button:enabled:hover { background: var(--hover) }
+@media (max-width: 1150px) {
+  .issueHeading { padding-block: 14px; gap: 8px 14px }
+  .issueRun { flex: 1 }
+  .issueCounts { width: 100% }
+}
 @media (max-width: 880px) {
-  .content:has(.issueWorkspace) { padding-block: 10px }
+  .content:has(.issueWorkspace) { padding-block: 0 10px }
   .issueWorkspace { grid-template-columns: minmax(0, 1fr) }
-  .issueList, .issueDetail { grid-area: 1 / 1 }
-  .issueWorkspace[data-open="true"] .issueList, .issueWorkspace[data-open="false"] .issueDetail { visibility: hidden }
-  .issueBack { display: inline-flex; align-items: center; gap: 4px; text-decoration: none }
-  .issueDetail { --pad: 12px }
-  .issueContext { position: sticky; top: 0; z-index: 1; gap: 5px 10px }
-  .issueContext .muted { width: 100%; order: 1; font-size: 12px }
-  .issueDetail .frames { grid-auto-flow: column; gap: 8px }
-  .issueDetail .shot figcaption { padding: 5px 8px; min-height: 38px; gap: 4px }
-  .issueDetail .detailHead:not(.plain) .message { max-height: 88px }
-  .issueDetail .visual { gap: 8px }
-  .issueDetail .action { padding: 6px 9px }
-  .issueDetail .section { gap: 10px }
-  .issueFilters :is(input, select) { font-size: 16px }
-  .issueItem .issueRow { scroll-margin-top: 155px }
+  .issueList { grid-area: 2 / 1; scroll-padding-top: 114px }
+  .issueDetail { grid-area: 1 / 1 / 3 / 2 }
+  .issueWorkspace[data-open="true"] :is(.issueList, .issueHeading),
+  .issueWorkspace[data-open="false"] .issueDetail { visibility: hidden }
+  .issueHeading { padding-block: 10px; gap: 7px 12px }
+  .issueHeading h1 { font-size: 20px }
+  .issueRun { min-height: 40px }
+  .issueHeading select, .issueFilters :is(select, input) { font-size: 16px; min-height: 40px }
+  .issueBack { display: inline-flex; align-items: center; min-height: 38px; gap: 4px; text-decoration: none }
+  .issueFilters { padding: 12px; gap: 8px }
+  .issueItem { padding-inline: 9px 12px; gap: 9px }
+  .issueItem .issueRow { min-height: 64px }
+  .issueThumb, .issueThumb img, .issueText { height: 44px }
+  .issueContext { position: sticky; top: 0; z-index: 1; padding: 8px 12px 12px; gap: 8px }
+  .issuePager { gap: 6px }
+  .issuePager button { width: 38px; height: 38px }
+  .issuePath { width: 100%; order: 1; gap: 5px 8px }
+}
+@media (max-width: 600px) {
+  .issueRun time { display: none }
+  .issueRun svg { margin-left: auto }
+  .issueCounts { gap: 2px 14px; font-size: 12px }
+  .issueCounts span:last-child { width: 100%; padding: 0; border-left: 0 }
+  .issueStep { width: 100%; padding: 0; border: 0; font-size: 12px }
+  .issueStep a { min-height: 28px; margin-left: auto }
+}
+@media (max-width: 370px) {
+  .issueBack span, .issueRun strong { display: none }
+  .issueFilters select { padding-inline: 6px; font-size: 14px }
+  .issueItem .issueRow :is(strong, p) { white-space: normal }
+}
+@media (max-height: 520px) {
+  .issueContext, .issueFilters { position: static }
+  .issueList { scroll-padding-top: 0 }
 }

@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { promisify } from 'node:util';
 import { unzipSync } from 'fflate';
 import { upload } from '../extension/upload.js';
 import type { Run } from '../shared/schema.js';
 import { authorize, markDevRequest } from './auth.js';
 import { readAsset } from './assets.js';
-import { privateBlob } from './storage.js';
+import { publishRun } from './bug-delivery.js';
+import { encode, history, runKey } from './history.js';
+import { filesystem, privateBlob } from './storage.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const hash = createHash('sha256').update(png).digest('hex');
@@ -45,6 +49,8 @@ async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'flow-sync-'));
   const token = randomBytes(32).toString('hex');
   env(t, 'E2E_FLOW_STORE_DIR', root);
+  env(t, 'E2E_FLOW_BOARD_DIR', join(root, 'board'));
+  env(t, 'BOARD_MEMBERS');
   env(t, 'E2E_FLOW_UPLOAD_TOKEN', token);
   env(t, 'E2E_FLOW_UPLOAD_PUBLIC_KEY');
   env(t, 'VERCEL');
@@ -69,7 +75,7 @@ async function fixture(t: TestContext) {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ runId }),
   });
-  return { request, send, approve, root, origin };
+  return { request, send, approve, root, origin, token };
 }
 
 test('unmarked, non-loopback and unconfigured hosted requests fail closed', t => {
@@ -214,8 +220,39 @@ test('PNG uploads verify content, enforce size limits and deduplicate concurrent
   assert.deepEqual(Buffer.from(await read.arrayBuffer()), png);
 });
 
-test('manifest-last publication, retry, explicit baseline changes and portable ZIP round-trip', async t => {
-  const { request, send, approve, root } = await fixture(t);
+test('Board outages preserve failed runs, bound work and retry only eligible reports', async t => {
+  const { root, request } = await fixture(t);
+  const store = filesystem(root);
+  const failure: Run = { ...run, id: 'failed', status: 'failed', flows: [] };
+  const previous = { ...failure, id: 'legacy' };
+  await store.create(runKey(previous.id), encode(previous));
+  let calls = 0;
+  const unavailable = async () => { calls++; throw new Error('private error'); };
+  assert.deepEqual(await publishRun(store, previous, unavailable), { runId: 'legacy', created: false });
+  assert.deepEqual(await publishRun(store, run, unavailable), { runId: run.id, created: true });
+  assert.equal(calls, 0);
+  assert.deepEqual(await publishRun(store, failure, unavailable), {
+    runId: 'failed', created: true, boardPending: true,
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual((await (await request('/api/runs')).json()).runs.find((r: Run) => r.id === 'failed'), failure);
+  assert.equal(await publishRun(store, { ...failure, project: 'conflict' }, unavailable), undefined);
+  assert.equal(calls, 2);
+  const stalled = async () => { calls++; await new Promise<void>(() => {}); };
+  assert.deepEqual(await publishRun(store, failure, stalled, 50), {
+    runId: 'failed', created: false, boardPending: true,
+  });
+  assert.equal(calls, 3);
+  const transient = async () => { if (++calls === 4) throw new Error('retry'); };
+  assert.deepEqual(await publishRun(store, failure, transient), { runId: 'failed', created: false });
+  assert.equal(calls, 5);
+  assert.deepEqual(await publishRun(store, failure, unavailable), { runId: 'failed', created: false });
+  assert.equal(calls, 5);
+  assert.equal((await history(store)).runs.length, 3);
+});
+
+test('manifest-last publication, CLI retry, explicit baseline changes and portable ZIP round-trip', async t => {
+  const { request, send, approve, root, origin, token } = await fixture(t);
   const all = async () => (await request('/api/runs')).json();
   assert.deepEqual(await all(), { runs: [], baselineId: null });
   for (const bad of [{ ...run, id: '../data' }, { ...run, logs: ['unexpected'] }, { version: 2 }]) {
@@ -236,7 +273,32 @@ test('manifest-last publication, retry, explicit baseline changes and portable Z
       status: 'failed', durationMs: 42, screenshot: hash, error: 'Failed check', steps: [],
     }] }],
   };
-  assert.equal((await send('/api/runs', failed)).status, 200);
+  const { openBoard } = await import('./board.js');
+  const board = await openBoard();
+  assert.deepEqual((await board.list()).cards, []);
+  assert.deepEqual(await (await send('/api/runs', failed)).json(), { runId: failed.id, created: true });
+  const { cards } = await board.list();
+  assert.equal(cards.length, 1);
+  const [bug] = cards;
+  assert.equal(bug.url, `/#issues?run=${failed.id}&step=0`);
+  assert.equal(bug.kind, 'Bug');
+  assert.equal(bug.status, 'To do');
+  assert.equal(bug.assignee, '');
+  assert.equal(bug.description, '');
+  assert.equal(bug.factory, undefined);
+  assert.doesNotMatch(bug.title, /Failed check|Checkout|fixture/i);
+  const edited = await board.save({ id: bug.id, revision: bug.revision, status: 'Done', assignee: 'tester' });
+  const dir = join(root, '.e2e-flow/bundles', failed.id);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'run.json'), encode(failed));
+  await writeFile(join(dir, `${hash}.png`), png);
+  await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir');
+  const retry = () => promisify(execFile)(process.execPath, ['--import', 'tsx', resolve('extension/retry.ts'), failed.id], {
+    cwd: root, env: { NODE_ENV: 'test', E2E_FLOW_URL: origin, E2E_FLOW_UPLOAD_TOKEN: token },
+  });
+  const retries = await Promise.all([retry(), retry()]);
+  assert(retries.every(result => result.stdout.includes(`Uploaded ${failed.id}`)));
+  assert.deepEqual((await board.list()).cards, [edited]);
   assert.deepEqual(await all(), { runs: [failed, run], baselineId: run.id });
   assert.equal((await approve('missing')).status, 404);
   assert.equal((await approve(failed.id)).status, 200);
@@ -254,6 +316,12 @@ test('manifest-last publication, retry, explicit baseline changes and portable Z
     await mkdir(dirname(join(restored, path)), { recursive: true });
     await writeFile(join(restored, path), bytes);
   }
+  const infrastructure = { ...failed, id: 'failed-without-steps', flows: [] };
+  const responses = await Promise.all([send('/api/runs', infrastructure), send('/api/runs', infrastructure)]);
+  assert.deepEqual((await Promise.all(responses.map(r => r.json()))).map(r => r.created).sort(), [false, true]);
+  const after = (await board.list()).cards;
+  assert.equal(after.length, 2);
+  assert.equal(after.find(card => card.id !== edited.id)?.url, `/#runs?run=${infrastructure.id}`);
   process.env.E2E_FLOW_STORE_DIR = restored;
   assert.deepEqual(await all(), snapshot);
   assert.deepEqual(Buffer.from(await (await request(asset)).arrayBuffer()), png);

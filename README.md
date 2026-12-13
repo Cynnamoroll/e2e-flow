@@ -1,6 +1,6 @@
 # e2e flow
 
-Inspect browser journeys from `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Compare screenshots, motion and brand observations with a run your team approves. Open a bug on Board with a link back to its evidence.
+Inspect browser journeys from `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Compare screenshots, motion, and brand observations with a run your team approves. Each new failed run files a private Board bug for each distinct failure, with a link back to the evidence.
 
 **Private demo only.** The demo uses synthetic data and shared team access. Demo credentials don't expire automatically. Before allowing public access, replace the secrets, require sign-in, enforce workspace and project permissions on the server for all data, API requests and Board operations, and give each project's runner a separate identity.
 
@@ -23,7 +23,7 @@ The server stores run history in `.e2e-flow/store` and local Board tasks in `.e2
 
 ## Sync a run
 
-Leave the server running. In a second terminal in the same directory, install Chromium for the web runner and point the pilot at your local server:
+Leave the server running. In a second terminal in the same directory, install Chromium for the web runner and point the pilot at your local server. The pilot creates two bugs on the local Board. Check the destination before running it: a hosted upload writes to the team's Board instead.
 
 ```sh
 npx e2e-web install chromium
@@ -31,17 +31,18 @@ export E2E_FLOW_URL=http://127.0.0.1:5173
 npm run pilot
 ```
 
-The pilot serves a synthetic shop on loopback. All three tests pass in the first run. The pilot then changes the receipt and total: the screenshot and text assertions **should fail** while the cart test still passes. The pilot checks the runner exit codes, not delivery. Look for two `e2e-flow: uploaded` messages.
+The pilot serves a synthetic shop on loopback. All three tests pass in the first run. The pilot then changes the receipt and total: the screenshot and text assertions **should fail** while the cart test still passes. The pilot checks the runner exit codes, not delivery. Look for two `e2e-flow: uploaded` messages. If you see `Board bugs pending`, the run reached the dashboard but filing needs a retry.
 
-1. Open **Runs**. The two runs appear automatically. Select the passing run, review it, then choose **Approve as baseline** and **Confirm approval**.
-2. Select the failed run. In **Checkout**, open **Confirm** and choose **Highlight diff** to see where the receipt changed. The button changes from green to red.
-3. Open **Motion** to compare the approved 220 ms ease-out animation with the current 650 ms ease-in animation.
+1. Open **Runs**. Both runs appear automatically. Select the passing run, review it, then choose **Approve as baseline** and **Confirm approval**.
+2. Select the failed run and open **Map**. Choose **Review 3 failed steps**. Use **Next failure** and **Previous failure** to inspect the screenshot mismatch and the two steps reporting the same receipt total error. The test expected `$24.00` and saw `$42.00`.
+3. At **Receipt total → Confirm**, choose **Open diff** to see where the receipt changed. Close the viewer and choose **Motion** to compare the approved 220 ms ease-out animation with the current 650 ms ease-in animation.
+4. Open **Board**. Look for two unassigned bugs in **To do**, one for the screenshot assertion and one for the total. Choose **Open evidence** to see the corresponding failure in **Issues**. Map counts failed steps, not separate defects.
 
 ## Follow incoming runs
 
 On the first request, Next.js checks read access before rendering private run history into the page. The dashboard checks for updates every 10 seconds while the tab is visible. It pauses those checks in hidden tabs and checks again when you return. You don't need to reload the page.
 
-**Map** and **Runs** follow the latest run by start time. If you select a run, screen, or step, the dashboard keeps your selection when a newer run arrives. Choose **View latest run** to switch when you're ready. Uploads never change the approved baseline.
+**Map** and **Runs** follow the latest run by start time. If you select a run, screen, or step, the dashboard keeps your selection when a newer run arrives. Choose **New run available** to switch when you're ready. Uploads never change the approved baseline.
 
 ## Instrument your tests
 
@@ -56,13 +57,18 @@ Set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173` for local sync or yo
 The uploader verifies SHA-256 hashes, sends each PNG, then publishes the run manifest. Only published runs appear in the dashboard.
 
 - **Saved but not uploaded:** Check `E2E_FLOW_URL` in the runner terminal. Without a destination, the pilot saves local bundles only. If you see `e2e-flow: sync failed`, check the server URL, connection, and matching upload tokens. After correcting the settings, run `npm run retry -- RUN_ID` from the same directory. Replace `RUN_ID` with the directory name under `.e2e-flow/bundles/`. Look for `Uploaded` followed by the ID.
+- **Run uploaded. Board bugs pending:** The run is available for review. Check Board access, then run `npm run retry -- RUN_ID` with the original bundle and destination. Retrying won't duplicate automatic bugs or reset assignments or status. Starting the pilot again creates a new run instead.
 - **Upload exceeds the size limit:** Each PNG and JSON manifest must fit within 4,000,000 bytes. Reduce the viewport or amount of evidence and record a new run. Don't edit an existing bundle.
 - **Uploaded but not visible:** Compare the runner URL with the dashboard origin. In **Runs**, check the run selector: an older run won't replace a newer one. For local history, check which `E2E_FLOW_STORE_DIR` the server uses.
 - **Run history unavailable:** The dashboard keeps the last known runs, if any, and retries automatically. Check that you used the loopback launcher locally. On Vercel, check your team sign-in and the project's private Blob access. Don't disable deployment protection to troubleshoot.
 
 ## Read the journey map
 
-The dashboard opens on **Map** with the latest run. Select **Review cart** to see visits from different flows, including the visit after **Edit quantity → Save changes**. Filter by flow, zoom or fit the graph, and use **Open step** for a particular visit. **Back to map** restores the selection. Open **Runs** to approve a reference. Standalone assertions remain separate from screen visits.
+The dashboard opens on **Map** with the latest run. Choose a project and run, then filter by flow. In the pilot, select the **Review cart** title to inspect visits from different flows, including the return after **Edit quantity → Save changes**. Select a thumbnail instead to open the original screenshot.
+
+On a phone, follow the focused path one screen at a time. Choose **View all paths** for the graph and **Focus path** to return. On the graph, zoom or choose **Fit** to see the full journey.
+
+Failure review includes assertions with no screen of their own. **View step** opens the exact step in **Runs**. Expand **Runner details** for the original error text or expand a group of runner steps in **Journey** to inspect individual actions. **Back to map** returns to the selected visit when one exists.
 
 To join observations of the same screen, assign a stable `screenId` at each checkpoint. Supply the incoming `action` on the destination after the real interaction:
 
@@ -81,20 +87,27 @@ Use lowercase identifiers such as `edit-quantity`, not URLs or user data. Keep a
 
 Click a screenshot thumbnail in **Map**, **Runs** or **Issues** to open the full-window viewer. Click a title instead to inspect the screen or issue. Check the flow, step and failure details for the selected image. Use the nearby thumbnails or arrow keys to switch images. When a comparison is available, switch between **Approved** and **Current**. Press `+` or `-` to zoom, `1` for actual size and `0` to fit. Drag a zoomed image to pan. Press Escape or choose **Close screenshot** to return to your selection.
 
-**Issues** lists failures before changes. Search by flow, step or failure and filter by evidence type or run. On a desktop, the selected issue opens alongside the list. On mobile, choose **Back to issues** to return to the filtered list. **Open in Runs** takes you to the recorded step.
+**Issues** lists failed steps first, followed by steps that only changed. A step that both failed and changed appears once. Choose **All runs** to search across runs, or narrow the list by flow, evidence, or search text. Filtering by **Motion** opens the motion timeline unless a direct link specifies another view. On a desktop, details open alongside the list. On a phone, choose **Back to issues** to return to the filtered list. **Open in Runs** takes you to the recorded step.
 
 1. In **Runs**, choose a run, flow and step. Without a baseline, the viewer shows observations only. Missing screenshots and incompatible dimensions are not passing comparisons.
 2. Check the whole reference run. Choose **Approve as baseline** and confirm to change the reference for the entire team. Uploading a newer run doesn't replace it.
 3. Choose a different run. **Highlight diff** marks changed RGBA pixels in pink. The viewer compares decoded images of equal dimensions without a tolerance. Browser, font and viewport differences can change rendering even when application code hasn't changed.
-4. Use **Issues** to open a specific failure or change. Review bug text before sharing it on **Board**. A link points to the dashboard; it does not grant access or include screenshots.
-
-Board shows app-managed tasks in `work/factory-hackathon`. Local tasks are independent of hosted Vercel Board tasks. Human assignments and workflow states are labels, not native agent ownership. Optionally set `BOARD_MEMBERS` in the server environment to a comma-separated list of allowed handles. Without a roster the server checks handle syntax only.
 
 Comparison uses project, browser and viewport, then flow ID, attempt number, step name and checkpoint name. Repeated names match by occurrence. A different screenshot hash flags a different capture, even if the decoded pixels match. Motion bars show start and delay on the browser timeline. Duration, delay, easing and added or removed animations flag changes; start times can vary between runs. Brand values follow DOM observation order. Missing instrumentation can't be reconstructed from an old run.
 
+## Track failures on Board
+
+When you upload a new failed web run, the server creates one unassigned bug per distinct failure in `work/factory-hackathon`. A change on a passing step doesn't create a bug. A later run can file the same failure again. Automatic cards use a safe title and a link to the recorded step when available. They don't copy raw logs, screenshots, or customer values, and they don't opt into Factory sync. A link doesn't grant dashboard access.
+
+Check **Board** before adding another bug. To report a change manually, choose **Draft bug** from a failure or step. Review the text and link, then choose **Create card** to post it. Opening the draft doesn't post anything. Use the return link above the Board to resume your inspection. See the [Board guide](docs/board.md) for assignment, privacy, and retry instructions.
+
+Local cards stay on your computer. On Vercel, check the Board audience before uploading. The project selector changes which run you inspect, not who can read the data. Use opaque run IDs because evidence links contain them.
+
 ## Move run history
 
-Choose **Export** to download `e2e-flow.zip` with `runs/`, referenced `assets/` and the optional `baseline.json`. Board tasks aren't part of run history. Extract a trusted export into a **new empty directory** outside your checkout and start the dashboard with `E2E_FLOW_STORE_DIR=/absolute/path/to/that/directory npm run dev`. Select **Runs** to verify that the saved runs and approved reference are present. This uses the filesystem adapter and doesn't modify hosted storage.
+Choose **Export** from Map, Runs, or Issues. On narrow screens, open **Run actions** first. The downloaded `e2e-flow.zip` contains `runs/`, referenced `assets/`, and the optional `baseline.json`. Board cards aren't part of run history.
+
+Extract a trusted export into a **new empty directory** outside your checkout and start the dashboard with `E2E_FLOW_STORE_DIR=/absolute/path/to/that/directory npm run dev`. Select **Runs** to verify that the saved runs and approved reference are present. Restoring the files doesn't post bugs or modify hosted storage.
 
 ## Host privately on Vercel
 

@@ -1,6 +1,7 @@
 import { runSchema } from '../../shared/schema.ts';
 import { readAsset } from '../../server/assets.ts';
-import { encode, history, runKey, screenshots } from '../../server/history.ts';
+import { publishRun } from '../../server/bug-delivery.ts';
+import { encode, history, screenshots } from '../../server/history.ts';
 import { endpoint, HttpError, json, jsonBody } from '../../server/http.ts';
 
 export const config = { api: { bodyParser: false, responseLimit: false } };
@@ -21,12 +22,8 @@ export default endpoint({
     if (!result.success) throw new HttpError(400, 'Invalid run manifest');
     const run = result.data;
     for (const hash of screenshots([run])) await readAsset(store, hash);
-    const key = runKey(run.id);
-    const bytes = encode(run);
-    const created = await store.create(key, bytes);
-    if (!created && !(await store.read(key))?.equals(bytes)) {
-      throw new HttpError(409, 'A different manifest already uses this run ID');
-    }
-    json(res, { runId: run.id, created });
+    const receipt = await publishRun(store, run);
+    if (!receipt) throw new HttpError(409, 'A different manifest already uses this run ID');
+    json(res, receipt);
   },
 });

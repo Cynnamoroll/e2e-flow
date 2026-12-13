@@ -1,6 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { authorize } from '../../server/auth.ts'
 import { BoardError, factoryCard, openBoard } from '../../server/board.ts'
+import { fileFailureBugs } from '../../server/auto-bugs.ts'
+import { readRun, runKey } from '../../server/history.ts'
+import { HttpError } from '../../server/http.ts'
+import { openStore } from '../../server/storage.ts'
+import { runIdSchema } from '../../shared/schema.ts'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader('Cache-Control', 'private, no-store')
@@ -11,8 +16,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const access = await authorize(req, req.method === 'GET' ? 'read' : 'write')
   if (access !== 200) return res.status(access).json({ error: 'Team access required.' })
   try {
-    const store = await openBoard()
     const factoryOnly = new URL(req.url || '/', 'http://localhost').searchParams.has('factory')
+    if (req.method === 'POST' && req.body?.action === 'backfillFailures') {
+      const id = runIdSchema.safeParse(req.body.runId)
+      if (!id.success || factoryOnly || Object.keys(req.body).length !== 2) {
+        throw new BoardError(400, 'Expected only a run ID.')
+      }
+      const run = await readRun(openStore(), runKey(id.data))
+      return res.status(200).json({ count: await fileFailureBugs(run) })
+    }
+    const store = await openBoard()
     if (req.method === 'GET') {
       const data = await store.list()
       if (factoryOnly) {
@@ -25,7 +38,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const card = await store.save(req.body)
     return res.status(200).json({ card: req.body?.action ? factoryCard(card) : card })
   } catch (error) {
-    if (error instanceof BoardError) return res.status(error.status).json({ error: error.message })
+    if (error instanceof BoardError || error instanceof HttpError) {
+      return res.status(error.status).json({ error: error.message })
+    }
     const status = (error as { status?: number })?.status
     if (status === 409) return res.status(409).json({ error: 'Card changed. Refresh and try again.' })
     if (status === 404) return res.status(404).json({ error: 'Card not found.' })

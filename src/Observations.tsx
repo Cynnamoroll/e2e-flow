@@ -40,7 +40,7 @@ export function Motion({ pairs, compare }: { pairs: Pair<Timing>[]; compare: boo
 function Value({ value }: { value?: string }) {
   if (value === undefined) return <span className="muted">Not observed</span>
   return <div className="brandValue mono">
-    {CSS.supports('color', value) && <i style={{ backgroundColor: value }}/>}
+    {typeof CSS !== 'undefined' && CSS.supports('color', value) && <i style={{ backgroundColor: value }}/>}
     {value}
   </div>
 }

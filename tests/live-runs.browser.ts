@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Response } from 'playwright'
+import type { Page, Response } from 'playwright'
 import { startBrowserTest } from './browser'
 
 function privateResponse(response: Response | null) {
@@ -10,6 +10,10 @@ function privateResponse(response: Response | null) {
   assert.match(cache, /\bprivate\b/i)
   assert.match(cache, /\bno-store\b/i)
   assert.doesNotMatch(cache, /\b(public|s-maxage)\b/i)
+}
+
+function receipt(page: Page, n: number) {
+  return page.getByText(`Receipt ${n}`, { exact: true }).filter({ visible: true }).first()
 }
 
 test('private run history follows new uploads without interrupting inspection', async t => {
@@ -46,7 +50,7 @@ test('private run history follows new uploads without interrupting inspection', 
     assert.deepEqual(await response.json(), { runId: `live-${n}`, created: true })
   }
   async function selected(n: number) {
-    await page.getByText(`Receipt ${n}`, { exact: true }).first().waitFor()
+    await receipt(page, n).waitFor()
     assert.equal(await run.inputValue(), `live-${n}`)
   }
   // Headless Chromium keeps background tabs visible. Send both visibility signals together.
@@ -74,7 +78,12 @@ test('private run history follows new uploads without interrupting inspection', 
   await page.getByRole('link', { name: /Receipt 2/ }).click()
   await page.getByRole('link', { name: 'Brand' }).click()
   const inspection = page.url()
-  assert.match(inspection, /#runs\?run=live-2&step=0&view=Brand$/)
+  const [section, query] = new URL(inspection).hash.split('?')
+  const params = new URLSearchParams(query)
+  assert.equal(section, '#runs')
+  assert.equal(params.get('run'), 'live-2')
+  assert.equal(params.get('step'), '0')
+  assert.equal(params.get('view'), 'Brand')
   await upload(3)
   await poll()
   await latest.waitFor()
@@ -86,7 +95,7 @@ test('private run history follows new uploads without interrupting inspection', 
   await latest.waitFor({ state: 'hidden' })
 
   await page.getByRole('link', { name: 'Map', exact: true }).click()
-  await page.getByRole('heading', { name: 'Journey map' }).waitFor()
+  await page.getByLabel('Filter by flow').waitFor()
   await visibility('hidden')
   const before = reads
   await upload(4)
@@ -100,7 +109,8 @@ test('private run history follows new uploads without interrupting inspection', 
   await selected(5)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: /Receipt 5/ }).click()
+  await page.getByRole('button', { name: 'View all paths' }).click()
+  await page.locator('.map-node').filter({ hasText: 'Receipt 5' }).click()
   const details = page.getByRole('complementary', { name: 'Screen details' })
   await details.waitFor()
   const screen = page.url()
@@ -132,7 +142,7 @@ test('private run history follows new uploads without interrupting inspection', 
 
   const initial = await browser.newPage({ javaScriptEnabled: false })
   privateResponse(await initial.goto(origin))
-  assert(await initial.getByText('Receipt 7', { exact: true }).isVisible())
+  assert(await receipt(initial, 7).isVisible())
   assert.equal(await initial.getByLabel('Choose run').inputValue(), 'live-7')
   assert.equal(await initial.getByLabel('Choose run').getByRole('option').count(), 7)
 })

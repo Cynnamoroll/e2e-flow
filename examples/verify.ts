@@ -7,6 +7,7 @@ import { runSchema } from '../shared/schema.ts'
 import { digest, hashes, root } from '../extension/upload.ts'
 
 process.env.E2E_FLOW_STORE_DIR = `.e2e-flow/pilot-store-${randomUUID()}`
+process.env.E2E_FLOW_BOARD_DIR = `${process.env.E2E_FLOW_STORE_DIR}/board`
 process.env.E2E_FLOW_UPLOAD_TOKEN = randomBytes(32).toString('hex')
 delete process.env.VERCEL
 delete process.env.BLOB_READ_WRITE_TOKEN
@@ -63,6 +64,13 @@ try {
     }
     console.log(`${run.status}: verified ${root}/${run.id} (${hashes(run).size} unique PNGs)`)
   }
+  const { openBoard } = await import('../server/board.ts')
+  const { cards } = await (await openBoard()).list()
+  const failed = runs.find((run: { status: string }) => run.status === 'failed')
+  assert.deepEqual(cards.map(card => card.url).sort(), [17, 33].map(step => `/#issues?run=${failed.id}&step=${step}`))
+  assert(cards.every(card => card.kind === 'Bug' && card.status === 'To do' &&
+    !card.description && !card.assignee && !card.factory))
+  console.log('Verified two unassigned private Board bugs with exact issue links')
 } finally {
   api.close()
 }

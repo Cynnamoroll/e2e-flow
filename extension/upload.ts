@@ -91,6 +91,11 @@ export async function upload(dir: string, env: Record<string, string | undefined
   }
   const result = await send('/api/runs', body, 'application/json')
   if (result.runId !== run.id) throw new UploadError('unexpected run response')
+  return { boardPending: result.boardPending === true }
+}
+
+export function boardWarning(id: string) {
+  return `Run uploaded. Board bugs pending; retry: node --import tsx extension/retry.ts ${id}`
 }
 
 export function reason(error: unknown) {

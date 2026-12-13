@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ArrowUpRight, Bug, CircleCheck, Plus, RefreshCw } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Bug, CircleCheck, Plus, RefreshCw, UserRound } from 'lucide-react'
 import { channel, handle, states, type BoardData, type Card, type Issue } from '../shared/board'
 
 async function request<T>(body?: object, signal?: AbortSignal): Promise<T> {
@@ -40,6 +40,14 @@ function selectedCard() {
   return new URLSearchParams(location.hash.split('?')[1]).get('card')
 }
 
+function EvidenceLink({ href }: { href: string }) {
+  const url = new URL(href, location.origin)
+  if (url.origin === location.origin && url.pathname === '/' && /^#(map|issues|runs)(\?|$)/.test(url.hash)) {
+    return <a href={href}>Open evidence <ArrowRight size={14}/></a>
+  }
+  return <a href={href} rel="noreferrer" target="_blank">Open link <ArrowUpRight size={14}/></a>
+}
+
 function Assignment({ members, card }: { members: string[]; card?: Card }) {
   return <div className="flow-assignment">
     <label>Assignee
@@ -57,7 +65,7 @@ function Assignment({ members, card }: { members: string[]; card?: Card }) {
   </div>
 }
 
-export default function Board({ issue }: { issue?: Issue }) {
+export default function Board({ issue, returnTo }: { issue?: Issue; returnTo?: string }) {
   const [data, setData] = useState<BoardData>()
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -121,6 +129,11 @@ export default function Board({ issue }: { issue?: Issue }) {
   useEffect(() => { if (editing) editor.current?.focus() }, [editing])
   useEffect(() => { if (issue) setDraft(issue) }, [issue])
 
+  function cancelDraft() {
+    setDraft(undefined)
+    if (draft && returnTo) location.hash = returnTo
+  }
+
   async function save(event: FormEvent<HTMLFormElement>, original?: Card) {
     event.preventDefault()
     if (!data || busy || saving.current || (original && stale)) return
@@ -150,10 +163,10 @@ export default function Board({ issue }: { issue?: Issue }) {
   }
 
   return <section className="flow-board" aria-label="Team board">
-    <div className="section">
+    <div className="section flow-head">
       <div>
-        <h2>Team board</h2>
-        <p className="flow-source">{data && (data.source === 'Local' ? 'Local only' : 'Vercel Board')} · {channel}</p>
+        <h1>Team board</h1>
+        <p className="flow-source">{data && <span>{data.source === 'Local' ? 'Local only' : 'Vercel Board'}</span>}<code>{channel}</code></p>
       </div>
       <div className="row">
         <button className="action" disabled={busy} onClick={() => refresh()}><RefreshCw size={15} /> Refresh</button>
@@ -161,12 +174,16 @@ export default function Board({ issue }: { issue?: Issue }) {
           onClick={() => setDraft(null)}><Plus size={16} /> New card</button>
       </div>
     </div>
-    <p className="flow-sync-note">Board refreshes every 15 seconds. Factory syncs opted-in cards only while the orchestrator is active.</p>
+    <p className="flow-sync-note">Refreshes every 15 seconds. Factory syncs opted-in cards only while the orchestrator is active.</p>
     {offline && <p className="flow-error" role="alert">{offline} {data && 'Showing last known values.'}</p>}
     {data && selected && !found && <p className="flow-error">Linked card not found on this board.</p>}
     {error && <p className="flow-error" role="alert">{error}</p>}
     <p role="status">{busy ? (data ? 'Updating board…' : 'Loading board…') : notice}</p>
     {data && draft !== undefined && <form className="flow-create" key={JSON.stringify(draft)} onSubmit={e => save(e)}>
+      {draft && <div className="flow-draft">
+        <h2>Draft bug</h2>
+        <p>This draft hasn’t been posted. Creating a card adds a separate bug.</p>
+      </div>}
       <div className="flow-pair">
         <label>Type<select name="kind" defaultValue={draft ? 'Bug' : 'Task'}>
           <option>Task</option><option>Bug</option>
@@ -180,7 +197,7 @@ export default function Board({ issue }: { issue?: Issue }) {
       <p>For bugs, add a link or description. Keep private evidence, credentials and signed URLs out of Board.</p>
       <div className="row">
         <button className="action primary" disabled={busy}>Create card</button>
-        <button type="button" className="action" disabled={busy} onClick={() => setDraft(undefined)}>Cancel</button>
+        <button type="button" className="action" disabled={busy} onClick={cancelDraft}>Cancel</button>
       </div>
     </form>}
     {data && editing && <form ref={editor} tabIndex={-1} className="flow-create" onSubmit={e => save(e, editing)}>
@@ -201,16 +218,16 @@ export default function Board({ issue }: { issue?: Issue }) {
           {!cards.length && <p className="flow-empty">No cards</p>}
           {cards.map(card => <article key={card.id} ref={selected === card.id ? target : undefined}
             tabIndex={-1} aria-current={selected === card.id ? 'true' : undefined}>
-            <div className="flow-type">
-              {card.kind === 'Bug' ? <Bug size={15} color="var(--danger)" /> : <CircleCheck size={15} />}
-              {card.kind} #{card.id}
+            <div className="flow-type" data-kind={card.kind}>
+              {card.kind === 'Bug' ? <Bug size={15}/> : <CircleCheck size={15}/>}
+              {card.kind} <code title={card.id}>#{card.id}</code>
             </div>
             <h4>{card.title}</h4>
             {card.description && <p>{card.description}</p>}
-            {card.url && <a href={card.url} rel="noreferrer" target="_blank">Open link <ArrowUpRight size={14} /></a>}
+            {card.url && <EvidenceLink href={card.url}/>}
             <FactoryStatus card={card} />
             <footer>
-              <span>{card.assignee ? `@${card.assignee}` : 'Unassigned'}</span>
+              <span><UserRound size={14}/>{card.assignee ? `@${card.assignee}` : 'Unassigned'}</span>
               <button className="action" disabled={busy || !!editing || draft !== undefined} aria-label={`Edit ${card.title}`}
                 onClick={() => setEditing(card)}>Edit</button>
             </footer>

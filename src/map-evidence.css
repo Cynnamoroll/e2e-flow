@@ -1,0 +1,114 @@
+.map-evidence {
+  --shot-height: clamp(130px, 18.4dvh, 165px);
+  display: grid;
+  grid-template: auto 1fr auto / minmax(340px, 32%) minmax(0, 1fr);
+  gap: 9px clamp(24px, 2.4vw, 40px);
+  flex: none;
+  min-width: 0;
+  max-height: 65dvh;
+  overflow: auto;
+  padding: 16px clamp(20px, 2.4vw, 40px) 23px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.map-evidence.me-plain { grid-template-columns: minmax(0, 1fr); max-height: 54dvh }
+.me-nav, .me-nav label, .me-nav button, .me-summary a, .me-actions, .me-actions > :is(button, a),
+.me-shot span, .me-tabs, .me-tabs button { display: flex; align-items: center; gap: 7px }
+.me-nav { gap: 0; color: var(--muted) }
+.me-nav label {
+  position: relative;
+  font-size: 13px;
+  font-weight: 620;
+  height: 36px;
+  color: var(--danger);
+  margin-right: 9px;
+}
+.me-nav label::after { content: ''; height: 16px; margin-left: 9px; border-right: 1px solid var(--line) }
+.me-nav select { position: absolute; inset: 0; width: 100%; opacity: 0 }
+.me-nav label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px }
+.me-nav button { width: 36px; height: 36px; justify-content: center; border-radius: 7px; color: var(--ink) }
+.me-nav button:last-child { color: var(--muted); margin-left: auto; margin-right: -9px }
+.me-nav button:enabled:hover, .me-actions button:hover { background: var(--hover) }
+.me-summary { overflow-wrap: anywhere; min-width: 0 }
+.me-summary h2 {
+  font-size: clamp(20px, 1.65vw, 24px);
+  font-weight: 640;
+  line-height: 1.28;
+  letter-spacing: -.7px;
+}
+.me-summary a { text-decoration: none; color: inherit; width: fit-content; max-width: 100%; gap: 12px }
+.me-summary a span, .me-summary > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.me-summary a svg, .me-summary > div { color: var(--muted) }
+.me-summary > div { font-size: 13px; margin-top: 3px }
+.me-summary code { font: 12px var(--mono) }
+.me-summary p { margin-top: 13px; font-size: 15px; color: #dbdbe4; line-height: 1.45 }
+.me-summary strong { font-family: var(--mono); font-weight: 600 }
+.me-summary strong:last-child { color: var(--danger) }
+.me-actions { gap: 10px; flex-wrap: wrap; padding-bottom: 9px }
+.me-actions > :is(button, a) {
+  justify-content: center; border-radius: 8px; padding: 0 14px; min-height: 39px;
+  color: var(--ink); background: var(--raised); border: 1px solid var(--line); font-size: 14px; font-weight: 550;
+}
+.me-actions .me-primary { background: var(--accent); color: #1c1629; border-color: var(--accent); font-weight: 660 }
+.me-actions .me-primary:hover { background: #cbbcff }
+.me-actions a { margin-left: auto; text-decoration: none; color: var(--muted); border-color: transparent; background: none }
+.me-actions a:hover, .me-summary a:hover, .me-tabs button[aria-pressed=true], .me-tabs button:hover { color: var(--accent) }
+.me-actions span { order: 1; color: var(--danger); font-size: 13px; width: 100% }
+.me-media { grid-area: 1 / 2 / 4 / 3; position: relative; min-width: 0 }
+.me-tabs {
+  position: absolute; top: 0; right: 19px; z-index: 1;
+  gap: 10px; height: 36px; font-size: 13px; color: var(--muted); font-weight: 520;
+}
+.me-tabs button { height: 100%; gap: 6px }
+.me-pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px }
+.me-shot { border-radius: 8px; cursor: zoom-in; min-width: 0 }
+.me-shot span { height: 36px; font-size: 13px; font-weight: 550; white-space: nowrap }
+.me-shot span:last-child { height: var(--shot-height); justify-content: center; white-space: normal }
+.me-shot time { color: var(--muted); font-weight: 440 }
+.me-shot svg:last-child { margin-left: auto; color: var(--muted) }
+.me-shot img {
+  width: 100%; height: var(--shot-height); margin-top: 3px; display: block; border-radius: 8px;
+  object-fit: cover; object-position: 50% 30%;
+}
+.me-shot:hover img { outline: 2px solid var(--accent) }
+.me-data { overflow: auto; height: var(--shot-height); margin-top: 39px; padding-right: 8px }
+.me-data .timing .section { margin-bottom: 6px }
+.me-data .timingItem { padding: 5px 0 }
+.me-data .trackRow { margin-top: 4px }
+.me-data .track { height: 8px; margin-bottom: 1px }
+.me-data .brand :is(th, td) { padding: 7px 5px }
+@media (max-width: 1320px) {
+  .me-media:has(.me-tabs) .me-shot:last-child time { display: none }
+  .me-actions { gap: 6px }
+  .me-actions > :is(button, a) { padding: 0 10px; font-size: 13px }
+}
+@media (max-width: 1120px) {
+  .me-media:has(.me-tabs) { display: flex; flex-direction: column }
+  .me-tabs { position: static; order: 1; justify-content: space-between; margin-top: 5px }
+  .me-media:has(.me-tabs) .me-shot img { height: calc(var(--shot-height) - 41px) }
+  .me-data { margin-top: 0 }
+  .me-actions a { padding-inline: 0 }
+}
+@media (max-width: 850px) {
+  .map-evidence {
+    --shot-height: clamp(75px, 9.25dvh, 100px);
+    grid-template: auto / minmax(0, 1fr);
+    gap: 6px; padding: 9px 16px 16px;
+    max-height: min(64dvh, calc(100dvh - 135px - var(--bottom-nav, 0px)));
+  }
+  .me-nav button, .me-nav label { height: 40px }
+  .me-summary h2 { font-size: 20px }
+  .me-summary > div { margin-top: 0 }
+  .me-summary p { margin-top: 6px; font-size: 14px }
+  .me-media { grid-area: auto }
+  .me-pair { gap: 10px }
+  .me-shot span { height: 27px; font-size: 12px }
+  .me-shot time { display: none }
+  .me-shot img, .me-media:has(.me-tabs) .me-shot img { height: var(--shot-height); margin-top: 0; border-radius: 6px }
+  .me-tabs { font-size: 12px; margin: 10px 0 -6px; height: 40px }
+  .me-data { height: calc(var(--shot-height) + 27px) }
+  .me-actions { padding-bottom: 0; gap: 10px }
+  .me-actions > :is(button, a) { flex: 1 0 auto; min-height: 44px; font-size: 14px }
+  .me-actions > .me-primary { flex-grow: 2 }
+  .me-actions:has(.me-primary) a { display: none }
+}

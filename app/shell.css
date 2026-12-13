@@ -1,0 +1,98 @@
+html:root {
+  --bg: #101114;
+  --panel: #191a20;
+  --raised: #212229;
+  --hover: #2d2d39;
+  --line: #33343d;
+  --outline: #595a69;
+  --ink: #f1eff7;
+  --muted: #acaebe;
+  --accent: #b9a5ff;
+  --soft: #312a48;
+  --success: #78d9be;
+  --danger: #ff9ba5;
+  --warning: #f5c778;
+  --top-nav: 60px;
+  --bottom-nav: 0px;
+  scroll-padding-bottom: calc(12px + var(--bottom-nav));
+}
+body { padding-bottom: var(--bottom-nav) }
+.action.primary { color: #201933 }
+.action.primary:hover:not(:disabled) { background: #cebeff }
+.good { color: var(--success); background: #19302b }
+.shell, .shell-brand, .shell-project, .shell-nav, .shell-nav a, .shell-tools,
+.shell-tools button, .shell-tools a, .shell-back {
+  display: flex; align-items: center;
+}
+.shell {
+  height: var(--top-nav);
+  padding-inline: clamp(16px, 2.36vw, 44px);
+  gap: 20px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.shell-brand {
+  gap: 8px; white-space: nowrap; color: var(--ink); text-decoration: none;
+  font-size: 19px; font-weight: 730; letter-spacing: -.7px;
+}
+.shell-separator { font-size: 21px; color: var(--outline) }
+.shell-project {
+  position: relative; min-width: 0; max-width: min(22vw, 320px); gap: 8px;
+  font-weight: 590; font-size: 15px; letter-spacing: -.2px; min-height: 40px;
+}
+.shell-project > span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.shell-project svg { color: var(--muted) }
+.shell-project select { position: absolute; inset: 0; width: 100%; opacity: 0 }
+.shell-project:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px }
+.shell-nav { gap: 22px; height: 100%; margin-left: clamp(14px, 3vw, 48px) }
+.shell-nav a, .shell-tools button, .shell-tools a {
+  justify-content: center; height: 100%; gap: 8px; padding-inline: 7px;
+  color: var(--muted); text-decoration: none; font-weight: 550; white-space: nowrap;
+}
+.shell-nav a { border-bottom: 2px solid transparent; margin-top: 2px }
+.shell-nav a[aria-current] { color: var(--ink); border-color: var(--accent); font-weight: 630 }
+.shell-tools { gap: 8px; margin-left: auto; height: 38px }
+.shell-tools :is(button, a) { border-radius: 6px; font-size: 14px; font-weight: 480 }
+.shell :is(button, a, .shell-project):hover { color: var(--ink) }
+.shell-tools :is(button, a):hover:not(:disabled) { background: var(--panel) }
+.shell-tools .shell-more, .shell-tools > button > span, .shell-menu { display: none }
+.shell-back { gap: 7px; width: fit-content; margin: 0 0 16px; text-decoration: none; font-weight: 550 }
+.shell-back:hover { text-decoration: underline }
+.shell-map { padding: 0; max-width: none }
+.shell-map > .message { margin: 12px 16px }
+@media (max-width: 980px) {
+  .shell { gap: 12px }
+  .shell-nav { gap: 5px; margin-left: 0 }
+  .shell-project { max-width: 16vw }
+  .shell-tools { gap: 2px }
+}
+@media (max-width: 760px) {
+  html:root { --top-nav: 50px; --bottom-nav: calc(46px + env(safe-area-inset-bottom)) }
+  .shell { padding-inline: 16px; gap: 12px }
+  .shell-brand { font-size: 17px; gap: 6px }
+  .shell-separator { font-size: 16px }
+  .shell-project { max-width: 48vw; font-size: 14px }
+  .shell-nav {
+    position: fixed; z-index: 10; inset: auto 0 0; height: var(--bottom-nav);
+    padding: 0 13px env(safe-area-inset-bottom); border-top: 1px solid var(--line);
+    background: var(--bg); justify-content: space-between; gap: 0;
+  }
+  .shell-nav a {
+    border: 0; border-top: 2px solid transparent; margin-top: -2px;
+    gap: 6px; padding-inline: 7px; font-size: 13px;
+  }
+  .shell-nav a[aria-current] { color: var(--accent) }
+  .shell-tools > :is(a, button:not(.shell-more)) { display: none }
+  .shell-tools .shell-more { display: flex; width: 40px; margin-right: -9px }
+  .shell-menu {
+    position: fixed; inset: calc(var(--top-nav) - 2px) 12px auto auto; margin: 0;
+    padding: 5px; background: var(--panel); color: var(--ink); border-radius: 10px;
+    border: 1px solid var(--line); box-shadow: 0 8px 28px #0008;
+  }
+  .shell-menu:popover-open { display: block }
+  .shell-menu :is(a, button) { width: 100%; height: 44px; padding-inline: 14px; color: var(--ink); justify-content: start }
+}
+@media (max-width: 359px) {
+  .shell-nav { padding-inline: 5px }
+  .shell-nav a { gap: 4px; padding-inline: 4px }
+}

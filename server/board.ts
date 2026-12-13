@@ -21,6 +21,11 @@ function conflict(message = 'Card changed. Refresh and try again.'): never {
   throw new BoardError(409, message)
 }
 
+// The SDK requires an identical body for retries. Use a UUIDv8 derived from the idempotency key.
+function initialRevision(key: string) {
+  return `${key.slice(0, 8)}-${key.slice(8, 12)}-8${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`
+}
+
 function validTitle(title: unknown): asserts title is string {
   requireInput(typeof title === 'string' && title.trim() && title.length <= 160 && !/[\p{Cc}\u2028\u2029]/u.test(title),
     'Enter a single-line title up to 160 characters.')
@@ -159,6 +164,30 @@ export function boardStore(client: ReturnType<typeof board>, roster = '') {
     if (reference.labels['flow-root'] !== root) conflict('Factory task already paired with another card.')
   }
 
+  async function ensureBug(title: string, url: string) {
+    // A run ID names an immutable manifest. Its unfiltered review index identifies one occurrence.
+    const key = createHash('sha256').update(`${channel}:failure-v1:${url}`).digest('hex')
+    const id = `failure-${key}`
+    let root: MessageView
+    try {
+      const { task } = await client.tasks.create(channel, {
+        id, text: `${title}\n\n${url}`, noSync: true,
+        labels: {
+          'flow-app': 'v1', 'flow-kind': 'Bug', 'flow-link': 'yes', 'flow-status': 'To do',
+          'flow-rev': initialRevision(key), 'flow-failure': key,
+        },
+      })
+      root = task
+    } catch (error) {
+      if ((error as { code?: string })?.code !== 'duplicate_id') throw error
+      root = await client.posted(id)
+    }
+    const saved = card(root)
+    if (saved.kind !== 'Bug' || saved.url !== url || root.labels['flow-failure'] !== key) {
+      throw new BoardError(409, 'Automatic bug identity mismatch.')
+    }
+  }
+
   async function factory(values: Record<string, unknown>) {
     const { action, id, revision, workstreamId, taskId, title } = values
     requireInput(action === 'claim' || action === 'ack' || action === 'conflict' || action === 'upsert',
@@ -197,11 +226,9 @@ export function boardStore(client: ReturnType<typeof board>, roster = '') {
         c.factory?.workstreamId === workstreamId && c.factory.taskId === taskId)
       if (existing) return existing
       await reserve(key, taskId, 'new')
-      // Derive a UUIDv8 so concurrent retries send an identical body and the bridge can validate it.
-      const initialRevision = `${key.slice(0, 8)}-${key.slice(8, 12)}-8${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`
       const { task } = await client.tasks.create(channel, {
         id: `task-${key}`, text: fields.title, noSync: true,
-        labels: { ...labels, 'flow-app': 'v1', 'flow-kind': 'Task', 'flow-rev': initialRevision },
+        labels: { ...labels, 'flow-app': 'v1', 'flow-kind': 'Task', 'flow-rev': initialRevision(key) },
       })
       return card(task)
     }
@@ -216,7 +243,7 @@ export function boardStore(client: ReturnType<typeof board>, roster = '') {
     if (!current.factory.taskId) await reserve(key, taskId, current.id)
     return update(current, labels, fields.assignee ? [] : ['flow-owner', 'flow-base-owner'])
   }
-  return { list, save }
+  return { list, save, ensureBug }
 }
 
 export async function localBoard(dir: string, roster?: string) {

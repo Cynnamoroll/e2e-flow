@@ -1,0 +1,115 @@
+.run-overview, .run-review, .step-review {
+  --review-accent: #b9a5ff;
+  --review-soft: #312a48;
+}
+.run-overview { margin-bottom: 16px; gap: 10px }
+.run-overview .run-label { font-size: 20px; font-weight: 660; letter-spacing: -.6px }
+.run-overview select {
+  border: 1px solid var(--line); background: var(--panel); padding: 8px 12px;
+  border-radius: 7px; font-size: 13px; font-weight: 520; letter-spacing: 0;
+}
+.run-overview .row { gap: 8px 12px; min-width: 0 }
+.run-overview .run-identity time { display: none }
+.run-overview .reference { min-width: 0; max-width: 100% }
+.run-overview summary, .run-review summary, .step-review summary { cursor: pointer }
+.run-overview details { padding: 5px 0 }
+.run-overview details summary { color: var(--warning) }
+.run-review { align-items: stretch; gap: 16px; grid-template-columns: clamp(260px, 26vw, 354px) minmax(0, 1fr) }
+.run-review .rail, .run-review .detail { overflow: auto; max-height: calc(100dvh - 190px); min-width: 0 }
+.run-review .railhead { font-weight: 600; font-size: 13px; color: var(--ink) }
+.run-review .railhead span { color: var(--muted) }
+.run-review .rail h3 { margin-block: 17px 6px; color: var(--ink); font-size: 13px }
+.run-review .step { padding: 9px 8px; gap: 8px; border: 1px solid transparent }
+.run-review .step[aria-current] { border-color: #b9a5ff66; color: var(--review-accent); background: var(--review-soft) }
+.run-review .step small { font-size: 11px; margin-top: 2px }
+.run-review .step-number { flex: none; color: var(--muted); font: 11px var(--mono) }
+.run-review .step[aria-current] .step-number, .run-review .step[aria-current] small { color: var(--review-accent) }
+.run-review .trace-steps { margin: 2px 0 2px 15px; border-left: 1px solid var(--line); padding-left: 8px }
+.run-review .trace-steps summary { padding: 7px 6px; font-size: 12px; color: var(--muted) }
+.run-review .trace-steps summary:hover, .step-review summary:hover { color: var(--review-accent) }
+.step-review { container-type: inline-size; min-width: 0; --inset: clamp(14px, 1.6vw, 22px) }
+.step-review .review-context, .step-review .failure-pager, .step-review .review-heading,
+.step-review .review-footer, .step-review .review-main-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.step-review .review-context {
+  padding: 12px var(--inset); font-size: 13px; border-bottom: 1px solid var(--line); background: var(--raised);
+}
+.step-review .review-context strong { min-width: 0 }
+.step-review .failure-pager { margin-left: auto; color: var(--muted); font-size: 12px; gap: 7px }
+.step-review .failure-pager button { display: grid; place-items: center; border: 1px solid var(--outline); border-radius: 6px; color: var(--ink); width: 30px; height: 30px }
+.step-review .failure-pager button:enabled:hover { background: var(--hover) }
+.step-review .detailHead { padding: var(--inset) var(--inset) 0 }
+.step-review .detailHead.plain { padding-bottom: var(--inset) }
+.step-review .review-heading { justify-content: space-between; align-items: center }
+.step-review .review-heading h1 { margin: 0; flex: 1 1 240px; min-width: 0; font-size: clamp(18px, 2.8cqi, 24px); line-height: 1.32; letter-spacing: -.65px }
+.step-review .observed { color: var(--danger) }
+.step-review .review-heading .primary { color: #1a112c; background: var(--review-accent); border-color: transparent; font-weight: 650 }
+.step-review .review-heading .primary:hover { background: #cbbdff }
+.step-review .detailHead .note { margin: 9px 0; line-height: 1.45 }
+.step-review .review-related { margin-top: 10px; gap: 6px 14px; font-size: 12px; color: var(--muted) }
+.step-review .tabs { gap: 18px; height: 46px; margin-top: 14px }
+.step-review .tabs a { padding: 0 2px; font-size: 13px }
+.step-review .tabs small { color: var(--muted); font-weight: 450; font-size: 11px }
+.step-review .tabs [aria-current] { color: var(--review-accent); border-color: var(--review-accent) }
+.step-review .evidence { padding: var(--inset); position: relative }
+.step-review .visual { gap: 12px }
+.step-review .frames { grid-auto-flow: column; gap: 12px }
+.step-review .shot figcaption { min-height: 38px; padding: 6px 11px; gap: 5px; font-size: 12px }
+.step-review .shot figcaption button { background: none; border: 0; box-shadow: none; color: var(--muted) }
+.step-review .shot figcaption button:hover { color: var(--ink) }
+.step-review .shot .frame :is(img, canvas) { max-height: clamp(175px, calc(100dvh - 440px), 53vh) }
+.step-review .switch button { font-size: 12px; padding-inline: 9px }
+.step-review .review-footer {
+  border-top: 1px solid var(--line); padding: 13px var(--inset); color: var(--muted); font-size: 13px;
+}
+.step-review .runner-details { flex: 1 1 auto; min-width: 0 }
+.step-review .runner-details[open] { flex-basis: 100% }
+.step-review .runner-details summary { padding: 7px 0; width: fit-content }
+.step-review .runner-details pre {
+  font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--bg); padding: 12px; border-radius: 7px; margin: 8px 0;
+}
+.step-review .review-main-actions { margin-left: auto; gap: 8px }
+.step-review .review-main-actions .action { font-size: 12px }
+@container (min-width: 550px) {
+  .step-review .comparebar { position: absolute; right: var(--inset); bottom: calc(100% + 6px) }
+  .step-review .comparebar > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+}
+@container (min-width: 550px) and (max-width: 670px) {
+  .step-review .tabs { gap: 12px }
+  .step-review .tabs small { display: none }
+}
+@media (min-width: 881px) and (max-height: 700px) {
+  .step-review .detailHead { padding-top: 12px }
+  .step-review .tabs { margin-top: 6px }
+  .step-review .evidence { padding-block: 12px }
+  .step-review .review-footer { padding-block: 9px }
+  .step-review .shot .frame :is(img, canvas) { max-height: max(140px, calc(100dvh - 480px)) }
+}
+@container (max-width: 520px) {
+  .step-review .tabs { justify-content: space-between; gap: 7px }
+  .step-review .tabs small { display: none }
+  .step-review .review-heading h1 { flex-basis: 180px }
+  .step-review .review-heading .primary { font-size: 12px; padding-inline: 9px }
+  .step-review .review-footer { gap: 6px }
+  .step-review .review-main-actions { width: 100%; gap: 6px }
+  .step-review .review-main-actions .action { flex: 1; min-height: 40px; padding: 7px }
+  .step-review .frames { gap: 7px }
+  .step-review .shot figcaption { padding-inline: 6px }
+  .step-review .comparebar { gap: 4px; font-size: 11px }
+  .step-review .switch button { padding-inline: 6px }
+  .step-review .failure-pager button { width: 36px; height: 36px }
+}
+@media (max-width: 880px) {
+  .run-overview > div:first-child { width: 100% }
+  .run-overview .row { width: 100%; gap: 6px 10px }
+  .run-overview .run-label { font-size: 18px }
+  .run-overview select { order: 1; flex: 0 0 100%; width: 100%; min-width: 0; min-height: 44px }
+  .run-overview .run-identity { display: flex; flex-wrap: wrap; gap: 3px 14px }
+  .run-overview .run-identity time { display: inline; color: var(--ink) }
+  .run-overview .run-identity span { min-width: 0 }
+  .run-overview .action { min-height: 40px; padding-inline: 9px; font-size: 12px }
+  .run-review { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-bottom: var(--bottom-nav, 0px) }
+  .run-review .detail { grid-row: 1; max-height: none; overflow: visible }
+  .run-review .rail { max-height: 55dvh }
+  .run-review .trace-steps summary { padding-block: 12px }
+}
