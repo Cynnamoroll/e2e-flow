@@ -55,6 +55,28 @@ test('the expanded pair keeps one-based journey steps and matching failure conte
   assert.match(thumbnail.detail!, /Visual changed/)
 })
 
+test('reference-only matchers offer no Current fullscreen item, and approved images retain source labels', () => {
+  const run = fixture('candidate')
+  const baseline = fixture('reference')
+  const matcher = { name: 'screen vs receipt.png', status: 'passed' as const, durationMs: 1, screenshot: receipt, checkpoints: [] }
+  const steps = run.flows[1].attempts[1].steps
+  const approved = baseline.flows[1].attempts[1].steps
+  for (const screenshotSource of [undefined, 'project-reference'] as const) {
+    approved[1] = steps[1] = { ...matcher, screenshotSource }
+    const entries = review(run, baseline)
+    const { items, first, count } = journeyGallery({ run, entries, index: 3 })
+    assert.equal(count, 1)
+    assert.equal(items[first].role, 'approved')
+    assert.equal(items[first].approvedLabel, screenshotSource ? 'Project reference' : 'Source unverified')
+    assert.equal(items[first].currentHash, undefined)
+    assert.equal(captureItem(run, entries[3], 3, 'current'), undefined)
+    assert.equal(journeyGallery({ run, entries: review(run), index: 3 }).count, 0)
+    steps[1] = { ...matcher, status: 'failed', screenshotSource: 'actual', screenshot: changed }
+    const failed = journeyGallery({ run, entries: review(run, baseline), index: 3 })
+    assert.deepEqual(failed.items.slice(failed.first, failed.first + failed.count).map(i => i.hash), [receipt, changed])
+  }
+})
+
 test('incompatible, missing and reference-only captures never borrow another step image', () => {
   const run = fixture('candidate')
   const baseline = fixture('reference')

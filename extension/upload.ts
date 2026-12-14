@@ -43,6 +43,7 @@ export function hashes(run: Run) {
   const set = new Set<string>()
   for (const flow of run.flows) for (const attempt of flow.attempts) {
     if (attempt.screenshot) set.add(attempt.screenshot)
+    for (const item of attempt.observations ?? []) if (item.screenshot) set.add(item.screenshot)
     for (const step of attempt.steps) {
       if (step.screenshot) set.add(step.screenshot)
       for (const point of step.checkpoints) if (point.screenshot) set.add(point.screenshot)

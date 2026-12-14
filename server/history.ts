@@ -13,6 +13,7 @@ export function screenshots(runs: Run[]) {
     for (const flow of run.flows) {
       for (const attempt of flow.attempts) {
         if (attempt.screenshot) hashes.add(attempt.screenshot);
+        for (const item of attempt.observations ?? []) if (item.screenshot) hashes.add(item.screenshot);
         for (const step of attempt.steps) {
           if (step.screenshot) hashes.add(step.screenshot);
           for (const checkpoint of step.checkpoints) {

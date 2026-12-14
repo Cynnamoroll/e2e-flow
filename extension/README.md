@@ -48,7 +48,17 @@ export default defineConfig({
 
 Use one browser and viewport per run for comparisons. `browser` and `viewport` describe the whole run, not individual targets. Keep project and target names stable. Set `sync: false` in the reporter options to record locally without attempting an upload.
 
-Run `npx e2e run` as usual. The reporter reads selected web results, ordered steps, errors and available PNGs from the finished report. For a passing `toHaveScreenshot`, it uses the stored project reference when available, not an independent capture. With matcher tolerances, that reference can differ from the rendered page. Failures prefer the actual image. A missing image isn't a passing visual check.
+Run `npx e2e run` as usual. The reporter records the selected web results, ordered steps, errors, and available PNGs. The optional `step.native` fields retain the runner's attempt-local index, parent index, kind, and API identifier. These indices aren't the dashboard's step numbers. A failed `test.step` without its own error doesn't file a second Board bug for a linked failing child. For a failed checkpoint, Board favors the captured checkpoint. Older manifests don't establish ordinary parentage, so they can still show separate bugs.
+
+`toHaveScreenshot` can pass within tolerance without saving the rendered image. In that case the reporter may keep a stored project PNG with `screenshotSource: "project-reference"`. It can serve as the approved side of a comparison, never as **Current**. For older passing matcher images without a source, the dashboard marks the source unverified and withholds the current image. Failed matchers use an actual attachment, never the expected or diff file. Checkpoints retain their own screenshots.
+
+Update the dashboard before switching reporters. The new fields are optional for existing v1 bundles, but older strict validators reject unknown fields.
+
+## Opt in to action screenshots
+
+For existing standalone web tests, [enable both the adapter and reporter](observations.md). Both options default to off. The adapter can save local screenshots even if the reporter option is off. Use trusted synthetic pages only. Masking secure fields does not hide other text or reflected input.
+
+Observations belong to the exact run and attempt, not individual steps or named screens. The reporter omits them for shared serial sessions. A notice about an unavailable image is not a test failure. Use explicit checkpoints for named screens, motion, and brand data.
 
 ## Capture a checkpoint
 

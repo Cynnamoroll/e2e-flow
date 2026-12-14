@@ -78,6 +78,29 @@ test('nested checkpoint evidence wins; other identical failures and attempts kee
   assert.deepEqual(await cards(run.id), [edited, ...actual.slice(1)])
 })
 
+test('native failed wrappers defer to their own children, not unrelated identical assertions', async () => {
+  const wrapper = (index: number, parent?: number): Step => ({
+    ...failed, error: undefined, native: { kind: 'step', index, parent },
+  })
+  const assertion = (index: number, parent?: number): Step => ({
+    ...failed, native: { kind: 'assertion', index, parent },
+  })
+  const run = report('structural', [
+    wrapper(0), wrapper(1, 0), assertion(2, 1),
+    assertion(3), assertion(4),
+    { ...wrapper(5), error }, assertion(6, 5),
+    wrapper(7), assertion(8),
+    { ...wrapper(9), checkpoints: [checkpoint] }, assertion(10, 9), assertion(11, 9),
+    { ...wrapper(12), checkpoints: [checkpoint] }, assertion(13),
+  ])
+  await ensureFailureBugs(run)
+  assert.deepEqual((await cards(run.id)).map(c => c.url).sort(),
+    [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13].map(i => `/#issues?run=structural&step=${i}`).sort())
+  const legacy = report('unproven', [{ ...failed, error: undefined }, failed])
+  await ensureFailureBugs(legacy)
+  assert.equal((await cards(legacy.id)).length, 2)
+})
+
 test('no passing or flaky runs, no probe-only bugs, no invented step links', async () => {
   for (const status of ['passed', 'flaky'] as const) {
     assert.equal(await fileFailureBugs({ ...report(status), status }, async () => assert.fail('unexpected Board')), 0)

@@ -18,7 +18,7 @@ export function captureItem(run: Run, entry: Entry, index: number, role: 'curren
   return {
     hash, role, label: entry.title, detail: detail.join(' · '),
     flow: entry.flow, title: entry.title, step: index + 1, status: entry.status, failure: entry.failure,
-    approvedHash: entry.before, currentHash: entry.after,
+    approvedHash: entry.before, approvedLabel: entry.approvedLabel, currentHash: entry.after,
   }
 }
 
@@ -52,9 +52,9 @@ export function journeyGallery({ run, entries, index }: Selection) {
 function Shot({ items, index }: { items: ViewerItem[]; index: number }) {
   const [missing, setMissing] = useState(false)
   const open = useViewer()
-  const { hash, label } = items[index]
+  const { hash, label, approvedLabel, role } = items[index]
   return <figure className="shot">
-    <figcaption>{label}
+    <figcaption>{label}{role === 'approved' && approvedLabel && ` · ${approvedLabel}`}
       {!missing && <button aria-label={`Expand ${label}`} onClick={() => open(items, index)}><Expand size={15}/></button>}
     </figcaption>
     {missing ? <p role="alert">Screenshot unavailable.</p> :
@@ -142,13 +142,16 @@ function Highlight({ before, after, gallery }: { before: string; after: string; 
 
 export default function Visual(selection: Selection) {
   const [diff, setDiff] = useState(false)
-  const { before, after } = selection.entries[selection.index]
-  if (!after && !before) return <p className="empty">No screenshots recorded for this step.</p>
+  const { before, after, referenceImage, approvedLabel } = selection.entries[selection.index]
+  if (!after && !before) return <p className="empty">
+    {referenceImage ? 'No verified current screenshot.' : 'No screenshots recorded for this step.'}
+  </p>
   const gallery = journeyGallery(selection)
   const { items, first, count } = gallery
   return <div className="visual">
     {before && after && <div className="comparebar">
-      <span>{before === after ? 'Identical captures' : 'Different captures'}</span>
+      <span>{approvedLabel ? (before === after ? 'Matches approved image' : 'Differs from approved image') :
+        (before === after ? 'Identical captures' : 'Different captures')}</span>
       <div className="switch">
         <button aria-pressed={!diff} onClick={() => setDiff(false)}>Compare</button>
         <button aria-pressed={diff} onClick={() => setDiff(true)}>Highlight diff</button>

@@ -78,6 +78,25 @@ async function fixture(t: TestContext) {
   return { request, send, approve, root, origin, token };
 }
 
+test('attempt observations alone require PNGs, upload them and include them in exports', async t => {
+  const { request, send, root, origin, token } = await fixture(t);
+  const observed = structuredClone(run);
+  const attempt = observed.flows[0].attempts[0];
+  attempt.steps = [];
+  attempt.observations = [{ action: 'Open', screenshot: hash }, { action: 'Click', screenshot: hash }];
+  assert.equal((await send('/api/runs', observed)).status, 404);
+  assert.deepEqual((await (await request('/api/runs')).json()).runs, []);
+  const bundle = join(root, 'observations');
+  await mkdir(bundle);
+  await writeFile(join(bundle, 'run.json'), JSON.stringify(observed));
+  await writeFile(join(bundle, `${hash}.png`), png);
+  await upload(bundle, { E2E_FLOW_URL: origin, E2E_FLOW_UPLOAD_TOKEN: token }, AbortSignal.timeout(5000));
+  assert.deepEqual((await (await request('/api/runs')).json()).runs, [observed]);
+  const archive = unzipSync(new Uint8Array(await (await request('/api/export')).arrayBuffer()));
+  assert.deepEqual(Buffer.from(archive[`assets/${hash}.png`]), png);
+  assert.deepEqual(JSON.parse(Buffer.from(archive[`runs/${run.id}.json`]).toString()), observed);
+});
+
 test('unmarked, non-loopback and unconfigured hosted requests fail closed', t => {
   env(t, 'VERCEL');
   env(t, 'E2E_FLOW_PROTECTED');

@@ -14,6 +14,7 @@ type Observation = {
   capture?: Checkpoint
   helperScreenId?: string
   screenshot?: string
+  referenceImage?: { hash: string; legacy: boolean }
 }
 
 function failure(status: Status, error?: string) {
@@ -52,13 +53,19 @@ function observations(run: Run, attempted?: Set<string>) {
         const checkpointError = captures.length && step.status === 'failed' ? attempt.error : undefined
         const stepError = failure(step.status, step.error || checkpointError)
         const separate = step.screenshot && !captures.some(c => c.item.screenshot === step.screenshot)
-        if (!captures.length || separate) rows.push({
-          flowIndex, attemptIndex: index, stepIndex,
-          key: parent ? JSON.stringify([parent.key, step.name]) : JSON.stringify([id, index, name]),
-          helperScreenId: parent?.screenId, flow: group, title: step.name,
-          status: `${step.status} · ${step.durationMs} ms`, passed: step.status === 'passed',
-          failure: stepError, screenshot: step.screenshot,
-        })
+        if (!captures.length || separate) {
+          // Older manifests kept a passing matcher's project PNG without recording its source.
+          const legacy = !step.screenshotSource && step.status === 'passed' && / vs .+\.png$/.test(step.name)
+          const referenceOnly = legacy || step.screenshotSource === 'project-reference'
+          rows.push({
+            flowIndex, attemptIndex: index, stepIndex,
+            key: parent ? JSON.stringify([parent.key, step.name]) : JSON.stringify([id, index, name]),
+            helperScreenId: parent?.screenId, flow: group, title: step.name,
+            status: `${step.status} · ${step.durationMs} ms`, passed: step.status === 'passed',
+            failure: stepError, screenshot: referenceOnly ? undefined : step.screenshot,
+            referenceImage: referenceOnly && step.screenshot ? { hash: step.screenshot, legacy } : undefined,
+          })
+        }
         captures.forEach(({ item: capture, id: checkpoint }, i) => {
           const key = JSON.stringify([id, index, name, checkpoint])
           pending = { key, screenId: capture.screenId }
@@ -124,11 +131,13 @@ export function reviewRun(run: Run, baseline?: Run) {
     const reference = conflict ? undefined : match
     const a = reference?.capture
     const b = row.capture
+    const before = reference?.screenshot ?? reference?.referenceImage?.hash
+    const approvedLabel = reference?.referenceImage && (reference.referenceImage.legacy ? 'Source unverified' : 'Project reference')
     const changes: ('Visual' | 'Motion' | 'Brand')[] = []
     const gaps: string[] = []
-    if (reference?.screenshot && row.screenshot) {
-      if (reference.screenshot !== row.screenshot) changes.push('Visual')
-    } else if (reference && (reference.screenshot || row.screenshot)) gaps.push('screenshot')
+    if (before && row.screenshot) {
+      if (before !== row.screenshot) changes.push('Visual')
+    } else if (reference && (before || row.screenshot)) gaps.push('screenshot')
     const motion = timeline(a?.motion, b?.motion)
     if (a?.motion && b?.motion) {
       if (motion.some(({ before, after }) => !before || !after || before.duration !== after.duration ||
@@ -147,9 +156,16 @@ export function reviewRun(run: Run, baseline?: Run) {
     const comparison = problem || (conflict ? 'Screen mismatch. Comparison unavailable.' :
       !reference ? 'No matching step or checkpoint in the baseline.' :
       gaps.length ? `Incomplete evidence: ${gaps.join(', ')}.` : '')
-    const note = [comparison, a?.error && `Approved evidence: ${a.error}`, b?.error && `Current evidence: ${b.error}`]
+    const currentNote = row.referenceImage && (row.referenceImage.legacy
+      ? 'Legacy matcher image may be a project reference. No verified current screenshot.'
+      : 'Project reference only. No current screenshot was recorded.')
+    const approvedNote = reference?.referenceImage && (reference.referenceImage.legacy
+      ? 'Approved image may be a project reference; the older report omitted its source.'
+      : 'Approved image is the stored project reference.')
+    const note = [comparison, currentNote, approvedNote,
+      a?.error && `Approved evidence: ${a.error}`, b?.error && `Current evidence: ${b.error}`]
       .filter(Boolean).join(' ')
-    return { ...row, before: reference?.screenshot, after: row.screenshot, motion, brand, compare: !!reference, changes, note }
+    return { ...row, before, approvedLabel, after: row.screenshot, motion, brand, compare: !!reference, changes, note }
   })
   // A selected subset of flows or a run with fewer retries has no corresponding attempt to compare.
   const missing = approved.flatMap((row, index) =>

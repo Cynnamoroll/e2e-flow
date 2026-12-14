@@ -115,6 +115,72 @@ test('positive screenshot matcher reads only the project reference, never symlin
   const result = await record(report, '.', { project: 'test' }, base)
   t.after(() => rm(result.dir, { recursive: true }))
   assert.deepEqual(result.run.flows[0].attempts[0].steps.map(s => s.screenshot), [hash, undefined, undefined, undefined])
+  assert.equal(result.run.flows[0].attempts[0].steps[0].screenshotSource, 'project-reference')
+})
+
+test('failed screenshot matchers use only the actual attachment and preserve native parent indices', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'matcher-'))
+  t.after(() => rm(base, { recursive: true }))
+  const artifacts = ['expected', 'diff', 'actual-2'].map(id => ({ id, path: `receipt-${id}.png`, kind: 'screenshot' }))
+  for (const image of artifacts) await writeFile(join(base, image.path), png)
+  const matcher = {
+    kind: 'assertion', api: 'expect.toHaveScreenshot', status: 'failed', durationMs: 1,
+    label: 'screen vs receipt.png', parent: 3,
+  }
+  const report = { run: {
+    startedAt: new Date().toISOString(), status: 'failed', serialGroups: [],
+    results: [{ selected: true, platform: 'web', id: 'a', titlePath: ['A'], status: 'failed',
+      attempts: [{ status: 'failed', durationMs: 5, artifacts, steps: [
+        { index: 3, kind: 'step', api: 'test.step', label: 'Ordinary', status: 'failed', durationMs: 4, artifacts: [] },
+        { ...matcher, index: 4, artifacts: ['diff', 'expected'] },
+        { ...matcher, index: 5, artifacts: ['diff', 'expected', 'actual-2'] },
+      ] }],
+    }],
+  } } as unknown as Report
+  const { dir, run } = await record(report, base, { project: 'fixture' })
+  t.after(() => rm(dir, { recursive: true }))
+  const attempt = run.flows[0].attempts[0]
+  assert(!attempt.observations)
+  const [, missing, actual] = attempt.steps
+  assert.equal(missing.screenshot, undefined)
+  assert.equal(actual.screenshot, hash)
+  assert.equal(actual.screenshotSource, 'actual')
+  assert.deepEqual(actual.native, { index: 5, parent: 3, kind: 'assertion', api: 'expect.toHaveScreenshot' })
+})
+
+test('observations require consent and exact run and attempt IDs, never a serial session', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'reporter-'))
+  t.after(() => rm(base, { recursive: true }))
+  const attempt = { id: 'attempt', status: 'passed', durationMs: 2, artifacts: [], steps: [] }
+  const result = { selected: true, platform: 'web', titlePath: ['Save'], id: 'save', status: 'passed' }
+  const report = { run: {
+    id: 'run', startedAt: new Date().toISOString(), status: 'passed',
+    serialGroups: [{ id: 'group', attempts: [{ id: 'attempt', members: [{ ...attempt, testId: 'a' }], artifacts: [] }] }],
+    results: [
+      { ...result, attempts: [{ ...attempt, id: 'other' }, attempt] },
+      { ...result, id: 'serial', serialGroupId: 'group', testId: 'a', attempts: [] },
+    ],
+  } } as unknown as Report
+  const folder = join(base, '.e2e-flow', 'observations', digest('run'), digest('attempt'))
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, `1-Open-${hash}.png`), png)
+  await writeFile(join(folder, '2-Click-denied'), '')
+  for (const observations of [undefined, true]) {
+    const { dir, run } = await record(report, base, { project: 'fixture', observations }, base)
+    t.after(() => rm(dir, { recursive: true }))
+    const [ordinary, serial] = run.flows
+    assert(!('observations' in serial.attempts[0]))
+    assert(!('observations' in ordinary.attempts[0]))
+    if (observations) {
+      assert.deepEqual(ordinary.attempts[1].observations, [
+        { action: 'Open', screenshot: hash }, { action: 'Click', error: 'Origin not approved or page changed' },
+      ])
+      assert.deepEqual(await readFile(join(dir, `${hash}.png`)), png)
+    } else {
+      assert(!('observations' in ordinary.attempts[1]))
+      await assert.rejects(readFile(join(dir, `${hash}.png`)), { code: 'ENOENT' })
+    }
+  }
 })
 
 test('reported attempts preserve serial members, retries, order and missing evidence', async t => {

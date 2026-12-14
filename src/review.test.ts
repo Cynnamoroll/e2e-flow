@@ -23,6 +23,34 @@ function run(id: string) {
   })
 }
 
+test('project and uncertain legacy references never become current captures or hide failed actuals', () => {
+  const current = run('candidate')
+  const baseline = run('baseline')
+  const matcher = {
+    name: 'screen vs receipt.png', status: 'passed' as const, durationMs: 2, checkpoints: [], screenshot: 'a'.repeat(64),
+  }
+  const steps = current.flows[0].attempts[0].steps
+  baseline.flows[0].attempts[0].steps = [matcher]
+  for (const screenshotSource of [undefined, 'project-reference'] as const) {
+    steps[0] = { ...matcher, screenshotSource }
+    const [entry] = review(current, baseline)
+    assert.equal(entry.before, matcher.screenshot)
+    assert.equal(entry.after, undefined)
+    assert.equal(entry.screenshot, undefined)
+    assert.match(entry.note, /project reference/i)
+    assert.deepEqual(entry.changes, [])
+    assert.equal(review(current)[0].after, undefined)
+  }
+  steps[0] = { ...matcher, status: 'failed', screenshot: 'b'.repeat(64), screenshotSource: 'actual' }
+  const [failure] = review(current, baseline)
+  assert.equal(failure.before, matcher.screenshot)
+  assert.equal(failure.after, steps[0].screenshot)
+  assert.deepEqual(failure.changes, ['Visual'])
+  assert.match(failure.note, /older report omitted its source/)
+  steps[0] = { ...matcher, screenshotSource: 'actual' }
+  assert.equal(review(current, baseline)[0].after, matcher.screenshot)
+})
+
 test('compares repeated checkpoints without mixing steps and retains assertion failures', () => {
   const current = run('candidate')
   const steps = current.flows[0].attempts[0].steps

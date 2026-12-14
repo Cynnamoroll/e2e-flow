@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, resolve, sep } from 'node:path'
 import type { Reporter, Report } from 'e2e'
-import { checkpointSchema, runSchema, type Run, type Attempt, type Step } from '../shared/schema.ts'
+import { attemptObservationsSchema, checkpointSchema, nativeApiSchema, runSchema, type Run, type Attempt, type Step } from '../shared/schema.ts'
 import { boardWarning, digest, root, settings, upload, reason } from './upload.ts'
 
 type Result = Report['run']['results'][number]
 type RecordAttempt = Result['attempts'][number]
 type Artifact = RecordAttempt['artifacts'][number]
-type Options = Pick<Run, 'project' | 'browser' | 'viewport'> & { sync?: boolean }
+type Options = Pick<Run, 'project' | 'browser' | 'viewport'> & { sync?: boolean; observations?: boolean }
 
 export async function record(report: Report, artifactsRoot: string, options: Options, projectRoot = process.cwd()) {
   const source = report.run
@@ -51,16 +51,30 @@ export async function record(report: Report, artifactsRoot: string, options: Opt
         name: (entry.label || entry.api || entry.kind).slice(0, 1024), status: entry.status,
         durationMs: entry.durationMs, error: entry.error?.message.slice(0, 4096), checkpoints: [],
       }
+      if (entry.index !== undefined) {
+        step.native = {
+          index: entry.index, parent: entry.parent, kind: entry.kind,
+          api: nativeApiSchema.safeParse(entry.api).data,
+        }
+      }
       const marker = entry.kind === 'step' && /^flow:([a-f0-9-]{36})$/.exec(entry.label)
-      const ids = marker ? item.steps.filter(s => s.parent === entry.index).flatMap(s => s.artifacts) : entry.artifacts
+      const ids = marker ? item.steps.filter(s => s.parent === entry.index &&
+        s.api === 'app.screenshot' && s.label === 'flow-checkpoint').flatMap(s => s.artifacts) : entry.artifacts
       const images = assets.filter(a => ids.includes(a.id) && a.kind === 'screenshot')
-      step.screenshot = await picture(artifactsRoot, (images.find(a => a.path?.endsWith('-actual.png')) ?? images[0])?.path)
+      const matcher = entry.kind === 'assertion' && /^expect\.(?:not\.)?toHaveScreenshot$/.test(entry.api)
+      // The runner can attach a diff or expected image first and numbers repeated filenames.
+      const image = matcher ? images.find(a => a.path && (/-actual(?:-\d+)?\.png$/.test(a.path) ||
+        (a.path.includes('snapshots/') && entry.error?.message.split('\n').some(line =>
+          line.startsWith('actual: ') && line.endsWith(`/${a.path}`))))) : images[0]
+      step.screenshot = await picture(artifactsRoot, image?.path)
+      if (step.screenshot) step.screenshotSource = 'actual'
       // A positive matcher keeps its passing reference beside the test, not in the attempt.
       if (!step.screenshot && entry.kind === 'assertion' && entry.api === 'expect.toHaveScreenshot' && entry.status === 'passed') {
         const stem = / vs ([^/\\]+)\.png$/.exec(entry.label)?.[1]
         if (stem && /^[\w.-]+$/.test(result.targetId)) {
           step.screenshot = await picture(projectRoot,
             `${result.file}-snapshots/${stem}-${result.targetId}-${process.platform}.png`, true)
+          if (step.screenshot) step.screenshotSource = 'project-reference'
         }
       }
       if (marker) {
@@ -96,7 +110,20 @@ export async function record(report: Report, artifactsRoot: string, options: Opt
         if (member) attempts.push(await convert(result, member, item.artifacts))
       }
     } else {
-      for (const item of result.attempts) attempts.push(await convert(result, item, item.artifacts))
+      for (const item of result.attempts) {
+        const attempt = await convert(result, item, item.artifacts)
+        // A serial group's engine session cannot be attributed to one report member.
+        if (options.observations === true && source.id && item.id) {
+          try {
+            const { collectObservations } = await import('./observations.ts')
+            const observations = await collectObservations(projectRoot, item.id, dir, source.id)
+            if (observations.length) attempt.observations = attemptObservationsSchema.parse(observations)
+          } catch {
+            console.warn('e2e-flow: optional observations unavailable')
+          }
+        }
+        attempts.push(attempt)
+      }
     }
     run.flows.push({
       id: result.id, name: (result.titlePath.join(' → ') || result.file).slice(0, 1024),

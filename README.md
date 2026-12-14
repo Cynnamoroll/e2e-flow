@@ -1,6 +1,6 @@
 # e2e flow
 
-Inspect browser journeys from `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Compare screenshots, motion, and brand observations with a run your team approves. Each new failed run files a private Board bug for each distinct failure, with a link back to the evidence.
+Review the web tests you already run with `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Inspect recorded steps in **Runs**, add screenshots where you need them, and compare checkpoints against an approved run. Each new failed run files a private Board bug for each distinct failure, with a link back to the evidence.
 
 **Private demo only.** The demo uses synthetic data and shared team access. Demo credentials don't expire automatically. Before allowing public access, replace the secrets, require sign-in, enforce workspace and project permissions on the server for all data, API requests and Board operations, and give each project's runner a separate identity.
 
@@ -46,11 +46,52 @@ On the first request, Next.js checks read access before rendering private run hi
 
 ## Instrument your tests
 
-Adapt [the runner configuration](examples/e2e.config.ts) and [the checkout test](examples/checkout.e2e.ts). Register `flowReporter` alongside existing reporters with a stable project, browser, and viewport. The pilot sets `sync` from `PILOT_SYNC`. For your own runs, omit `sync` to upload by default or set `sync: false` to save bundles only.
+**Upgrade the server first.** The manifest version is still `1`, but older servers reject the new optional fields. Deploy the updated dashboard and API before updating reporters. Existing reports remain readable, but they can't supply step relationships or images they never recorded.
 
-Enable `observeMotion` in the web engine's `initScripts`. Call `await checkpoint({ app, browser }, 'Confirm')` at the point of interest, after the relevant browser events. The default selector `[data-flow]` samples computed foreground and background colors, fonts and image references. Pass a CSS selector as the third argument to change the sample. The probe samples up to 64 elements and 128 browser animation or transition events per interval. It doesn't inspect canvas or video internals.
+### Review existing web tests
 
-Set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173` for local sync or your protected HTTPS origin for hosted sync. Don't include a path, query, credentials or fragment. Without an upload destination, use the saved bundles under `.e2e-flow/bundles/`.
+Follow the [reporter setup](extension/README.md) to add `flowReporter({ project, browser, viewport })` alongside your existing reporters in `e2e.config.ts`. Keep your test definitions and web engine. Run `npx e2e run` as usual. You don't need checkpoints to see a journey in **Runs**.
+
+For each attempt, **Runs** keeps the recorded step order, parent relationships, step kinds, and API names when available. You can distinguish actions from assertions and inspect nested `test.step` groups. The runner decides which checks passed or failed. A missing image doesn't change the result.
+
+Use a stable project, browser, and viewport. The reporter tries to upload by default. Set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173` for local sync or your protected HTTPS origin for hosted sync. Don't include a path, query, credentials, or fragment. Set `sync: false` to save bundles under `.e2e-flow/bundles/` without uploading. The pilot sets `sync` from `PILOT_SYNC`.
+
+### Add optional action images
+
+Action images are off by default. Enable them only for synthetic tests on trusted pages. The web adapter uses e2e's secure-field masking, but visible text, echoed values, and other page content can still appear. Hide sensitive content before capture. The adapter doesn't upload video.
+
+In `e2e.config.ts`, wrap the web engine and enable `observations` on the reporter. `allowedOrigins` must list the exact HTTPS or loopback HTTP origins of the app under test and its frames, not the dashboard. This example assumes `extension/` is beside the config and the app is already running:
+
+```ts
+import { defineConfig } from 'e2e'
+import { web } from '@e2e-dev/web'
+import { observeWeb } from './extension/observations.ts'
+import { flowReporter } from './extension/reporter.ts'
+
+const origin = 'http://127.0.0.1:3000'
+const viewport = { width: 900, height: 600 }
+
+export default defineConfig({
+  targets: [{
+    name: 'chromium',
+    app: { url: origin },
+    engine: observeWeb(web({ viewport }), { enabled: true, allowedOrigins: [origin] }),
+  }],
+  reporters: ['list', flowReporter({
+    project: 'Shop', browser: 'chromium', viewport, observations: true, sync: false,
+  })],
+})
+```
+
+`enabled` controls local capture. `observations` includes the images in the bundle. Turning off only the reporter option doesn't stop local capture. This example keeps the bundle private on disk. Review it, then use `npm run retry -- RUN_ID` from this checkout with your upload destination and credentials configured.
+
+In **Runs**, the attempt gallery shows images after supported actions such as opening a page or clicking a button. These images don't identify an exact step or prove the destination finished loading. The reporter requires matching run and attempt IDs and excludes shared serial sessions. See [web observations](extension/observations.md) for supported actions, origin checks, and limits.
+
+### Capture a named checkpoint
+
+Use a checkpoint when you need evidence at a particular step, a shared screen on **Map**, or brand and motion comparisons. Wait for the state you want, then call `await checkpoint({ app, browser }, 'Confirm')`. To validate that state, pass a `verify` callback in the checkpoint options. See the [checkout test](examples/checkout.e2e.ts) and [runner configuration](examples/e2e.config.ts).
+
+Enable `observeMotion` in the web engine's `initScripts` for motion. The default selector `[data-flow]` samples computed foreground and background colors, fonts, and image references. Pass a CSS selector as the third argument to change the sample. The probe samples up to 64 elements and 128 browser animation or transition events per interval. It doesn't inspect canvas or video internals.
 
 ## Troubleshoot missing runs
 
@@ -85,6 +126,8 @@ Use lowercase identifiers such as `edit-quantity`, not URLs or user data. Keep a
 
 ## Review evidence
 
+A passing `toHaveScreenshot` can leave only the test project's reference PNG. If you approve that run, the reference can supply the approved side of a comparison, never **Current**. The matcher can allow differences, so a pass doesn't establish pixel equality. For older passing matcher images without a recorded source, the dashboard marks the source unverified. Use a checkpoint for an independent image of the step.
+
 Click a screenshot thumbnail in **Map**, **Runs** or **Issues** to open the full-window viewer. Click a title instead to inspect the screen or issue. Check the flow, step and failure details for the selected image. Use the nearby thumbnails or arrow keys to switch images. When a comparison is available, switch between **Approved** and **Current**. Press `+` or `-` to zoom, `1` for actual size and `0` to fit. Drag a zoomed image to pan. Press Escape or choose **Close screenshot** to return to your selection.
 
 **Issues** lists failed steps first, followed by steps that only changed. A step that both failed and changed appears once. Choose **All runs** to search across runs, or narrow the list by flow, evidence, or search text. Filtering by **Motion** opens the motion timeline unless a direct link specifies another view. On a desktop, details open alongside the list. On a phone, choose **Back to issues** to return to the filtered list. **Open in Runs** takes you to the recorded step.
@@ -98,6 +141,8 @@ Comparison uses project, browser and viewport, then flow ID, attempt number, ste
 ## Track failures on Board
 
 When you upload a new failed web run, the server creates one unassigned bug per distinct failure in `work/factory-hackathon`. A change on a passing step doesn't create a bug. A later run can file the same failure again. Automatic cards use a safe title and a link to the recorded step when available. They don't copy raw logs, screenshots, or customer values, and they don't opt into Factory sync. A link doesn't grant dashboard access.
+
+When a `test.step` group propagates a nested assertion's failure, both entries stay in the journey. With the recorded parent link, only the assertion gets a bug. A group with its own independent error can still file a bug, as can separate assertions with identical messages. For a failed checkpoint with a nested assertion, the bug links to the captured checkpoint.
 
 Check **Board** before adding another bug. To report a change manually, choose **Draft bug** from a failure or step. Review the text and link, then choose **Create card** to post it. Opening the draft doesn't post anything. Use the return link above the Board to resume your inspection. See the [Board guide](docs/board.md) for assignment, privacy, and retry instructions.
 

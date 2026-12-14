@@ -1,11 +1,12 @@
 import { ArrowLeft, ArrowUpRight, BadgeCheck, Bug, Check, ChevronLeft, ChevronRight, Circle, CircleAlert, CircleCheck, CircleX, Film, Image, Network, Palette } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { Run } from '../shared/schema'
+import type { Attempt, Run } from '../shared/schema'
 import type { Issue } from '../shared/board'
 import Approval from './Approval'
 import Issues, { issueLink } from './Issues'
 import { Brand, Motion } from './Observations'
 import Visual from './Visual'
+import { asset, useViewer, type ViewerItem } from './Viewer'
 import { bugDraft, failureSummary, failureTitle } from './failure'
 import { failureIndices, isDistinctChange, precedingCheckpoint, review, reviewRun, runLabel, type Entry } from './review'
 
@@ -56,7 +57,35 @@ function Marker({ entry, changed }: { entry: Entry; changed: boolean }) {
 
 type Trace = { run: Run; entries: Entry[]; index: number; params: URLSearchParams }
 
-function Journey({ run, entries, index, params, indices }: Trace & { indices: number[] }) {
+type NativeRow = { label: string; api?: string; parent?: number; depth: number }
+
+function nativeRows(run: Run, entries: Entry[]) {
+  const rows = new Map<number, NativeRow>()
+  const positions = new Map<number, { position: number; depth: number }>()
+  let group: Attempt | undefined
+  let hasCheckpoints = false
+  entries.forEach(({ flowIndex, attemptIndex, stepIndex }, i) => {
+    if (attemptIndex === undefined || stepIndex === undefined) return
+    const attempt = run.flows[flowIndex].attempts[attemptIndex]
+    if (attempt !== group) {
+      group = attempt
+      positions.clear()
+      hasCheckpoints = attempt.steps.some(step => step.checkpoints.length)
+    }
+    const native = attempt.steps[stepIndex].native
+    if (hasCheckpoints || !native) return
+    // Native parent indexes restart on retries and are not dashboard step numbers.
+    const parent = native.parent === undefined ? undefined : positions.get(native.parent)
+    const depth = parent ? parent.depth + 1 : 0
+    const assertion = native.kind === 'assertion' || native.api === 'agent.assert'
+    const label = native.kind === 'step' ? 'Chapter' : assertion ? 'Assertion' : 'Action'
+    rows.set(i, { label, api: native.api, parent: parent?.position, depth })
+    positions.set(native.index, { position: i, depth })
+  })
+  return rows
+}
+
+function Journey({ run, entries, index, params, indices, native }: Trace & { indices: number[]; native: Map<number, NativeRow> }) {
   const selected = useRef<HTMLAnchorElement>(null)
   useLayoutEffect(() => {
     const step = selected.current
@@ -75,10 +104,14 @@ function Journey({ run, entries, index, params, indices }: Trace & { indices: nu
 
   function step(i: number) {
     const entry = entries[i]
+    const row = native.get(i)
     return <a key={i} ref={index === i ? selected : undefined} className="step" href={link(run.id, i, undefined, params)}
-      aria-current={index === i ? 'step' : undefined}>
+      aria-current={index === i ? 'step' : undefined} data-kind={row?.label}
+      style={row && { marginInlineStart: Math.min(row.depth, 4) * 12 }}>
       <Marker entry={entry} changed={isDistinctChange(entry, i, entries)}/>
-      <span>{failureTitle(entry.title, entry.failure)}<small>{entry.status}</small></span>
+      <span>{failureTitle(entry.title, entry.failure)}
+        <small>{row && <><b>{row.label}</b> · </>}{entry.status}</small>
+      </span>
       <span className="step-number">{i + 1}</span>
       {index === i && <ChevronRight size={14}/>}
     </a>
@@ -101,7 +134,7 @@ function Journey({ run, entries, index, params, indices }: Trace & { indices: nu
       flush()
       rows.push(<h3 key={`group-${i}`}>{item.flow}</h3>)
     }
-    if (item.capture || item.failure || !item.passed || item.stepIndex === undefined ||
+    if (native.has(i) || item.capture || item.failure || !item.passed || item.stepIndex === undefined ||
         isDistinctChange(item, i, entries) || (item.after && item.title !== 'flow-checkpoint')) {
       flush()
       rows.push(step(i))
@@ -148,10 +181,41 @@ function FailurePager({ run, index, params, failures }: Omit<Trace, 'entries'> &
   </nav>
 }
 
-function StepDetail({ run, entries, index, params, report, failures }: Trace & { report: Props['report']; failures?: number[] }) {
+function AttemptGallery({ run, entry }: { run: Run; entry: Entry }) {
+  const open = useViewer()
+  if (entry.attemptIndex === undefined) return null
+  const flow = run.flows[entry.flowIndex]
+  const { observations } = flow.attempts[entry.attemptIndex]
+  if (!observations?.length) return null
+  const attempt = entry.attemptIndex + 1
+  const items: ViewerItem[] = []
+  const cards = observations.map(({ action, screenshot, error }, i) => {
+    const label = `${i + 1} · ${action}`
+    if (!screenshot) return <div key={i} className="observation-missing">
+      <span>{error || 'No screenshot'}</span>
+      <strong>{label}</strong>
+    </div>
+    const position = items.length
+    items.push({ hash: screenshot, label, detail: `Attempt ${attempt} observation · ${flow.name}` })
+    return <button key={i} type="button" aria-label={`Expand observation ${i + 1}: ${action}`}
+      onClick={() => open(items, position)}>
+      <img loading="lazy" src={asset(screenshot)} alt={label}/>
+      <strong>{label}</strong>
+    </button>
+  })
+  return <section className="attempt-gallery" aria-label={`Attempt ${attempt} observations`}>
+    <h2><Image size={16}/>Attempt {attempt} observations</h2>
+    <p>Captured across this attempt, not linked to individual steps.</p>
+    <div className="observation-strip">{cards}</div>
+  </section>
+}
+
+function StepDetail({ run, entries, index, params, report, failures, native }: Trace & {
+  report: Props['report']; failures?: number[]; native?: NativeRow
+}) {
   const entry = entries[index]
   const flow = run.flows[entry.flowIndex]
-  const plain = entry.failure && !entry.after && !entry.before && !entry.capture
+  const plain = (entry.failure || native) && !entry.after && !entry.before && !entry.capture
   const checkpoint = !entry.capture && entry.failure && entry.after ? precedingCheckpoint(entries, index) : -1
   const previous = entries[checkpoint]
   const related = previous?.changes.filter(name => name !== 'Visual')
@@ -175,6 +239,14 @@ function StepDetail({ run, entries, index, params, report, failures }: Trace & {
         <Summary entry={entry} flow={flow.name}/>
         <button className="action primary" onClick={draft}><Bug size={15}/>Draft bug</button>
       </div>
+      {native && <div className="native-context">
+        <strong>{native.label}</strong>
+        {native.api && <code>{native.api}</code>}
+        <span>{entry.status}</span>
+        {native.parent !== undefined && <a href={link(run.id, native.parent, undefined, params)}>
+          Inside {entries[native.parent].title}
+        </a>}
+      </div>}
       {entry.note && <p className="muted note">{entry.note}</p>}
       {previous && (related?.length || (!entry.before && previous.before && previous.after)) ?
         <div className="row review-related">
@@ -248,6 +320,7 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
   const changes = indices.filter(i => isDistinctChange(entries[i], i, entries))
   const index = params.has('step') ? Number(params.get('step')) : failures[0] ?? changes[0] ?? indices[0]
   const entry = indices.includes(index) && entries[index]
+  const native = nativeRows(run, entries)
   return <>
     <div className="section overview run-overview">
       <div>
@@ -280,9 +353,10 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
       </div>
     </div>
     <div className="workspace run-review">
-      <Journey key={run.id} {...{ run, entries, index, params, indices }}/>
+      <Journey key={run.id} {...{ run, entries, index, params, indices, native }}/>
       {entry ? <section className="panel detail" tabIndex={-1} key={`${run.id}:${index}:${baselineId}`}>
-        <StepDetail {...{ run, entries, index, params, report, failures }}/>
+        <StepDetail {...{ run, entries, index, params, report, failures }} native={native.get(index)}/>
+        <AttemptGallery run={run} entry={entry}/>
       </section> : <div className="panel empty">{entries.length ? 'Step not found. Select a step.' : 'No steps recorded.'}</div>}
     </div>
   </>

@@ -19,6 +19,7 @@ export type ViewerItem = {
   status?: string
   failure?: string
   approvedHash?: string
+  approvedLabel?: string
   currentHash?: string
   role?: Source
 }
@@ -178,6 +179,7 @@ function Lightbox({ items, index, dismiss }: { items: ViewerItem[]; index: numbe
             {failed ? <CircleX size={14}/> : item.status?.startsWith('passed') && <CircleCheck size={14}/>}
             {item.failure ? 'Failed' : item.status}
           </span>}
+          {source === 'approved' && item.approvedLabel && <span>{item.approvedLabel}</span>}
           {item.detail && <small title={item.detail}>{item.detail}</small>}
         </div>
       </div>

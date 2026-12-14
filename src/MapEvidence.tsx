@@ -28,13 +28,14 @@ type Gallery = ReturnType<typeof journeyGallery>
 function Preview({ gallery, index, time }: { gallery: Gallery; index: number; time?: string }) {
   const open = useViewer()
   const [missing, setMissing] = useState(false)
-  const { label, hash, role, failure } = gallery.items[index]
+  const { label, hash, role, failure, approvedLabel } = gallery.items[index]
+  const source = role === 'approved' && approvedLabel
   return <button className="me-shot" aria-label={`View ${label}`} aria-haspopup="dialog"
     disabled={missing} onClick={() => open(gallery.items, index)}>
     <span>
       {role === 'current' && failure ? <CircleX size={15} color="var(--danger)"/> : <CircleCheck size={15} color="var(--success)"/>}
-      {label}
-      {time && <time dateTime={time}>· {new Date(time).toLocaleTimeString('en-US', { timeZone: 'UTC' })}</time>}
+      {source || label}
+      {!source && time && <time dateTime={time}>· {new Date(time).toLocaleTimeString('en-US', { timeZone: 'UTC' })}</time>}
       <ArrowUpRight size={14}/>
     </span>
     {missing ? <span role="alert">Screenshot unavailable.</span> :

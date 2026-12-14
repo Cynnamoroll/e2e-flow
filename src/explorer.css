@@ -24,6 +24,36 @@
 .run-review .step small { font-size: 11px; margin-top: 2px }
 .run-review .step-number { flex: none; color: var(--muted); font: 11px var(--mono) }
 .run-review .step[aria-current] .step-number, .run-review .step[aria-current] small { color: var(--review-accent) }
+.run-review .step[data-kind] { min-height: 44px }
+.run-review .step[data-kind] b { font: 580 11px "Inter Variable", sans-serif; color: var(--ink) }
+.run-review .step[data-kind="Chapter"] { font-weight: 680; margin-top: 6px }
+.run-review .step[data-kind="Chapter"]:not([aria-current]) { background: var(--raised) }
+.run-review .step[data-kind="Chapter"] b { color: var(--review-accent) }
+.run-review .step[data-kind="Assertion"] b { color: var(--warning) }
+.native-context { display: flex; gap: 5px 12px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--muted) }
+.native-context strong { color: var(--ink) }
+.native-context code { font: 12px/1.5 var(--mono) }
+.attempt-gallery { border-top: 1px solid var(--line); padding: 16px }
+.attempt-gallery h2 { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 620 }
+.attempt-gallery h2 svg { color: var(--review-accent) }
+.attempt-gallery p { color: var(--muted); margin-block: 4px 8px; font-size: 12px }
+.observation-strip {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(112px, 18%, 172px), 1fr)); gap: 10px;
+  margin-inline: -4px; padding: 4px; max-height: min(350px, 64dvh); overflow-y: auto; scrollbar-width: thin;
+}
+.observation-strip > * {
+  min-width: 0; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); text-align: left; font-size: 12px; overflow: hidden;
+}
+.observation-strip button:hover { border-color: var(--review-accent); color: var(--review-accent) }
+.observation-strip img, .observation-missing span {
+  display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; color: var(--muted);
+}
+.observation-missing span { display: grid; place-items: center; text-align: center; padding: 4px; font-size: 11px }
+.observation-strip strong {
+  display: block; font-weight: 530; padding: 7px 9px; background: var(--raised);
+  text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
+}
 .run-review .trace-steps { margin: 2px 0 2px 15px; border-left: 1px solid var(--line); padding-left: 8px }
 .run-review .trace-steps summary { padding: 7px 6px; font-size: 12px; color: var(--muted) }
 .run-review .trace-steps summary:hover, .step-review summary:hover { color: var(--review-accent) }

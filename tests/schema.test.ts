@@ -1,6 +1,31 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkpointSchema, runSchema } from '../shared/schema.js'
+import { attemptSchema, checkpointSchema, runSchema, stepSchema } from '../shared/schema.js'
+
+test('native metadata allows source indices and API identifiers, not raw parameters or forward parents', () => {
+  const native = { index: 5, parent: 0, kind: 'assertion', api: 'expect.toHaveText' }
+  const step = { name: 'Check', durationMs: 1, status: 'passed', checkpoints: [], native }
+  assert.deepEqual(stepSchema.parse(step), step)
+  for (const change of [{ index: -1 }, { index: 1.5 }, { parent: 5 }, { parent: 7 },
+    { kind: 'input value' }, { api: 'fill("value")' }, { api: 'https://example.test' }, { target: 'button' }]) {
+    assert(!stepSchema.safeParse({ ...step, native: { ...native, ...change } }).success)
+  }
+})
+
+test('optional attempt observations are ordered, bounded, and reject raw input fields', () => {
+  const screenshot = 'a'.repeat(64)
+  const frame = { action: 'Click', screenshot }
+  const attempt = { durationMs: 1, status: 'passed', steps: [] }
+  const limit = { action: 'Capture limit', error: 'Additional observations omitted' }
+  const observations = [{ action: 'Open', screenshot }, ...Array(22).fill(frame), limit]
+  assert.deepEqual(attemptSchema.parse({ ...attempt, observations }).observations, observations)
+  for (const invalid of [[], [...observations, frame], Array(24).fill(frame), [limit, frame],
+    [{ action: 'Customer name', screenshot }], [{ action: 'Fill' }], [{ action: 'Open', screenshot: 'unknown' }],
+    [{ ...frame, input: 'value' }], [{ ...frame, action: 'Click #target' }], [{ ...frame, action: 'https://example.test' }],
+    [{ ...frame, error: 'Failed\nStack trace' }], [{ ...frame, error: 'x'.repeat(257) }]]) {
+    assert(!attemptSchema.safeParse({ ...attempt, observations: invalid }).success)
+  }
+})
 
 test('version 1 keeps legacy, action-only, and explicitly tagged captures distinct', () => {
   const checkpoints = [

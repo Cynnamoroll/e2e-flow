@@ -33,15 +33,32 @@ export const checkpointSchema = z.strictObject({
   motion: z.array(motionSchema).optional(),
   error: message,
 })
+export const nativeApiSchema = z.string().max(128).regex(/^[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)*$/)
 export const stepSchema = z.strictObject({
   name: label, status, durationMs, error: message,
   screenshot: hashSchema.optional(),
   checkpoints: z.array(checkpointSchema),
+  native: z.strictObject({
+    index: z.int().nonnegative(),
+    parent: z.int().nonnegative().optional(),
+    kind: z.string().max(32).regex(/^[a-z][a-z-]*$/),
+    api: nativeApiSchema.optional(),
+  }).refine(step => step.parent === undefined || step.parent < step.index).optional(),
+  screenshotSource: z.enum(['actual', 'project-reference']).optional(),
 })
+export const observationSchema = z.strictObject({
+  action: z.enum(['Open', 'Back', 'Click', 'Double click', 'Tap', 'Check', 'Uncheck', 'Select', 'Capture limit']),
+  screenshot: hashSchema.optional(),
+  error: z.enum(['Screenshot unavailable', 'Origin not approved or page changed', 'Additional observations omitted']).optional(),
+}).refine(item => !!item.screenshot !== !!item.error &&
+  (item.action === 'Capture limit') === (item.error === 'Additional observations omitted'))
+export const attemptObservationsSchema = z.array(observationSchema).min(1).max(24).refine(rows =>
+  rows.every((item, i) => item.action === 'Capture limit' ? i === rows.length - 1 : i < 23))
 export const attemptSchema = z.strictObject({
   status, durationMs, error: message,
   steps: z.array(stepSchema),
   screenshot: hashSchema.optional(),
+  observations: attemptObservationsSchema.optional(),
 })
 export const flowSchema = z.strictObject({
   id: label, name: label, status, attempts: z.array(attemptSchema),
