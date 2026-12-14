@@ -110,5 +110,5 @@
   .me-actions { padding-bottom: 0; gap: 10px }
   .me-actions > :is(button, a) { flex: 1 0 auto; min-height: 44px; font-size: 14px }
   .me-actions > .me-primary { flex-grow: 2 }
-  .me-actions:has(.me-primary) a { display: none }
+  .me-actions:has(.me-primary ~ button) a { display: none }
 }

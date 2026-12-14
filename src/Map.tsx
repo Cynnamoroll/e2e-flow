@@ -7,6 +7,7 @@ import { buildGraph, edgeVisitIndex, matchesFlow, scopeGraph, type FlowScope, ty
 import MapCanvas, { Preview, Status } from './MapCanvas'
 import MapEvidence from './MapEvidence'
 import { runLabel } from './review'
+import { guest } from './source'
 import { useViewer } from './Viewer'
 import { journeyGallery } from './Visual'
 
@@ -80,7 +81,7 @@ function Details({ node, edges, nodes, pinned, select, runCount, show, stepLink 
     }))}
     {!!visits.length && <h3 className="label">{visits.length} {pinned && 'other '}{visits.length === 1 ? 'visit' : 'visits'}</h3>}
     {visits.map(visitCard)}
-    <p className="muted">Open a step to review evidence or draft a bug on Board.</p>
+    <p className="muted">{guest ? 'Open a step to review evidence.' : 'Open a step to review evidence or draft a bug on Board.'}</p>
   </aside>
 }
 
@@ -180,7 +181,7 @@ function RunMap({ run, runs, baselineId, route, report }: Props & { run: Run }) 
         </select>
       </label>
       <a className="map-baseline" href={`#runs?run=${encodeURIComponent(baseline?.id ?? run.id)}`}
-        title={baseline ? runLabel(baseline) : 'Choose a run to approve'}>
+        title={baseline ? runLabel(baseline) : guest ? 'View run' : 'Choose a run to approve'}>
         <BadgeCheck size={16}/>
         {baseline ? <><strong><span className="map-desktop">Approved </span>baseline</strong><RunTime run={baseline}/></> :
           <strong>No approved baseline</strong>}

@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "node server/start.mjs --dev",
     "build": "next build --webpack",
+    "build:demo": "node demo/build.mjs",
     "start": "node server/start.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "test:sync": "tsx --test server/sync.test.ts server/initial-history.test.ts tests/schema.test.ts",

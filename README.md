@@ -1,14 +1,23 @@
 # e2e flow
 
-Review the web tests you already run with `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Inspect recorded steps in **Runs**, add screenshots where you need them, and compare checkpoints against an approved run. Each new failed run files a private Board bug for each distinct failure, with a link back to the evidence.
+Review the web tests you already run with `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Inspect recorded steps in **Runs**, add screenshots where you need them, and compare checkpoints against an approved run.
 
-**Private demo only.** The demo uses synthetic data and shared team access. Demo credentials don't expire automatically. Before allowing public access, replace the secrets, require sign-in, enforce workspace and project permissions on the server for all data, API requests and Board operations, and give each project's runner a separate identity.
+- **Public walkthrough:** Explore **Map**, **Runs**, and **Issues** with synthetic Paper Shop samples. No sign-in. The [static demo](#build-the-public-walkthrough) has no API, uploads, live Board, Factory sync, or private team data.
+- **[Run the full product locally](#run-locally)** without an account. [Try the Paper Shop pilot](#sync-a-run) or [connect your own tests](#instrument-your-tests). Upload runs, approve baselines, and manage bugs on your local Board.
 
 ## Run locally
 
-Use Node.js 24.8.0 or later in the 24.x line and npm. Run the commands below from the checkout or extracted `e2e-flow/` directory. You don't need a Vercel account.
+Use Node.js 24.8.0 or later in the 24.x line and npm. Run the commands below from the checkout or extracted `e2e-flow/` directory. The dashboard, API, and Board run on your computer. You don't need a Vercel project, a paid plan, or a login.
 
-To try the pilot, create a private, untracked `.env.local` in this directory before starting the server. Set `E2E_FLOW_UPLOAD_TOKEN` to a secret generated from at least 32 random bytes. Both the server and runner read this file. Shell variables take precedence. Restart the server if you change the token. Never prefix a secret with `NEXT_PUBLIC_`. You can skip the token to browse existing local history.
+**For the pilot or your own uploads**, create a private, untracked `.env.local` before starting the server. This command generates a local token without printing it. It won't overwrite an existing file:
+
+```sh
+node -e "require('node:fs').writeFileSync('.env.local', 'E2E_FLOW_UPLOAD_TOKEN=' + require('node:crypto').randomBytes(32).toString('hex') + '\n', { mode: 0o600, flag: 'wx' })"
+```
+
+If the file already exists, set `E2E_FLOW_UPLOAD_TOKEN` in it to a secret generated from at least 32 random bytes. Both the server and runner read this file. Shell variables take precedence. Restart the server if you change the token. Never prefix a secret with `NEXT_PUBLIC_`. Skip the token if you only want to browse existing local history.
+
+**Start the full app** in the first terminal:
 
 ```sh
 npm ci
@@ -17,13 +26,15 @@ npm run dev
 
 Open the URL printed by the launcher, normally [http://127.0.0.1:5173](http://127.0.0.1:5173). Next.js serves the dashboard and API on loopback. The token protects uploads, not local viewing or editing. Don't expose the server through a tunnel or reverse proxy.
 
+An empty dashboard is expected on first launch. Leave it running and [sync the pilot in a second terminal](#sync-a-run), [set up the reporter](extension/README.md), or [restore an export](#move-run-history).
+
 For a local production build, stop the development server, run `npm run build`, then run `npm start`. Use the project's launchers, not `next dev` or `next start`: local history requires the launcher's loopback checks. To use another port, run `npm run dev -- --port 5174` or `npm start -- --port 5174` and change the runner URL to match.
 
 The server stores run history in `.e2e-flow/store` and local Board tasks in `.e2e-flow/board`. Set `E2E_FLOW_STORE_DIR` or `E2E_FLOW_BOARD_DIR` before launch to use a different directory.
 
 ## Sync a run
 
-Leave the server running. In a second terminal in the same directory, install Chromium for the web runner and point the pilot at your local server. The pilot creates two bugs on the local Board. Check the destination before running it: a hosted upload writes to the team's Board instead.
+Leave the local server running. In a second terminal in the same directory, install Chromium for the web runner and point the pilot at the loopback URL printed by the launcher. Change the port below if needed. **Never use the public demo URL for `E2E_FLOW_URL`.** The pilot uploads two runs and creates two bugs on your local Board.
 
 ```sh
 npx e2e-web install chromium
@@ -40,7 +51,7 @@ The pilot serves a synthetic shop on loopback. All three tests pass in the first
 
 ## Follow incoming runs
 
-On the first request, Next.js checks read access before rendering private run history into the page. The dashboard checks for updates every 10 seconds while the tab is visible. It pauses those checks in hidden tabs and checks again when you return. You don't need to reload the page.
+The public walkthrough shows a fixed sample. In the full app, Next.js checks read access before rendering private run history into the page. The dashboard checks for updates every 10 seconds while the tab is visible. It pauses those checks in hidden tabs and checks again when you return. You don't need to reload the page.
 
 **Map** and **Runs** follow the latest run by start time. If you select a run, screen, or step, the dashboard keeps your selection when a newer run arrives. Choose **New run available** to switch when you're ready. Uploads never change the approved baseline.
 
@@ -54,7 +65,9 @@ Follow the [reporter setup](extension/README.md) to add `flowReporter({ project,
 
 For each attempt, **Runs** keeps the recorded step order, parent relationships, step kinds, and API names when available. You can distinguish actions from assertions and inspect nested `test.step` groups. The runner decides which checks passed or failed. A missing image doesn't change the result.
 
-Use a stable project, browser, and viewport. The reporter tries to upload by default. Set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173` for local sync or your protected HTTPS origin for hosted sync. Don't include a path, query, credentials, or fragment. Set `sync: false` to save bundles under `.e2e-flow/bundles/` without uploading. The pilot sets `sync` from `PILOT_SYNC`.
+Use a stable project, browser, and viewport. The reporter tries to upload by default. For local sync, set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173` and use the same `E2E_FLOW_UPLOAD_TOKEN` as the local server. If your tests live in another directory, set both values there too. Don't include a path, query, credentials, or fragment in the URL. Only use a hosted origin for a [separately protected private deployment](#host-privately-on-vercel).
+
+Set `sync: false` to save bundles under `.e2e-flow/bundles/` without uploading. The pilot sets `sync` from `PILOT_SYNC`.
 
 ### Add optional action images
 
@@ -101,7 +114,7 @@ The uploader verifies SHA-256 hashes, sends each PNG, then publishes the run man
 - **Run uploaded. Board bugs pending:** The run is available for review. Check Board access, then run `npm run retry -- RUN_ID` with the original bundle and destination. Retrying won't duplicate automatic bugs or reset assignments or status. Starting the pilot again creates a new run instead.
 - **Upload exceeds the size limit:** Each PNG and JSON manifest must fit within 4,000,000 bytes. Reduce the viewport or amount of evidence and record a new run. Don't edit an existing bundle.
 - **Uploaded but not visible:** Compare the runner URL with the dashboard origin. In **Runs**, check the run selector: an older run won't replace a newer one. For local history, check which `E2E_FLOW_STORE_DIR` the server uses.
-- **Run history unavailable:** The dashboard keeps the last known runs, if any, and retries automatically. Check that you used the loopback launcher locally. On Vercel, check your team sign-in and the project's private Blob access. Don't disable deployment protection to troubleshoot.
+- **Run history unavailable:** The dashboard keeps the last known runs, if any, and retries automatically. Check that you used the loopback launcher locally. For a private Vercel deployment, check your team sign-in and the project's private Blob access. Don't disable deployment protection to troubleshoot.
 
 ## Read the journey map
 
@@ -140,13 +153,13 @@ Comparison uses project, browser and viewport, then flow ID, attempt number, ste
 
 ## Track failures on Board
 
-When you upload a new failed web run, the server creates one unassigned bug per distinct failure in `work/factory-hackathon`. A change on a passing step doesn't create a bug. A later run can file the same failure again. Automatic cards use a safe title and a link to the recorded step when available. They don't copy raw logs, screenshots, or customer values, and they don't opt into Factory sync. A link doesn't grant dashboard access.
+When you upload a new failed web run, the server creates one unassigned bug per distinct failure on your local Board or, for the private hosted app, in `work/factory-hackathon`. A change on a passing step doesn't create a bug. A later run can file the same failure again. Automatic cards use a safe title and a link to the recorded step when available. They don't copy raw logs, screenshots, or customer values, and they don't opt into Factory sync. A link doesn't grant dashboard access.
 
 When a `test.step` group propagates a nested assertion's failure, both entries stay in the journey. With the recorded parent link, only the assertion gets a bug. A group with its own independent error can still file a bug, as can separate assertions with identical messages. For a failed checkpoint with a nested assertion, the bug links to the captured checkpoint.
 
 Check **Board** before adding another bug. To report a change manually, choose **Draft bug** from a failure or step. Review the text and link, then choose **Create card** to post it. Opening the draft doesn't post anything. Use the return link above the Board to resume your inspection. See the [Board guide](docs/board.md) for assignment, privacy, and retry instructions.
 
-Local cards stay on your computer. On Vercel, check the Board audience before uploading. The project selector changes which run you inspect, not who can read the data. Use opaque run IDs because evidence links contain them.
+Local cards stay on your computer. The hosted Board and Factory instructions in the Board guide apply only to private deployments. Check the Board audience before uploading to one. The project selector changes which run you inspect, not who can read the data. Use opaque run IDs because evidence links contain them.
 
 ## Move run history
 
@@ -154,12 +167,27 @@ Choose **Export** from Map, Runs, or Issues. On narrow screens, open **Run actio
 
 Extract a trusted export into a **new empty directory** outside your checkout and start the dashboard with `E2E_FLOW_STORE_DIR=/absolute/path/to/that/directory npm run dev`. Select **Runs** to verify that the saved runs and approved reference are present. Restoring the files doesn't post bugs or modify hosted storage.
 
+## Build the public walkthrough
+
+The repository's `vercel.json` configures the existing production project to serve a static Next.js export. No additional Vercel project, visitor accounts, or paid upgrade is required. To build the same walkthrough locally, run these commands from the repository root:
+
+```sh
+npm ci
+npm run build:demo
+```
+
+Publish only `demo/out/` after a successful build. It contains the reviewed synthetic Paper Shop history and images. The walkthrough never connects to the private backend. Don't include credentials, private screenshots, or real run bundles. To work with your own data, choose **Run locally** in the walkthrough.
+
+**Never deploy the full app to a public domain.** `npm run build` builds the full dashboard and API, not the walkthrough. Don't route public requests to a private server or roll a public domain back to a private build. Before opening access, verify that every public domain serves only the sample and that prior team deployments remain protected.
+
 ## Host privately on Vercel
 
-1. Create an empty, isolated project without automatic deployments. **Before the first deployment**, enable Vercel Authentication for **All Deployments**, including production and custom domains. If you can't verify that protection, stop. This prototype has no separate app sign-in.
+**Private operators only.** Skip this section for the public walkthrough and local use. The team setup below and the hosted instructions in the [server guide](server/README.md) require a private deployment. Never apply them to the public demo project. Shared team credentials don't expire automatically. Before expanding team access, rotate the secrets, require sign-in, enforce workspace and project permissions on the server for all data, API requests, and Board operations, and give each project's runner a separate identity.
+
+1. Use an isolated private project without automatic deployments. **Before the first deployment**, enable Vercel Authentication for **All Deployments**, including production and custom domains. If you can't verify that protection, stop. This prototype has no separate app sign-in.
 2. Connect a private Blob store to the intended environments. Grant the Vercel project read and write access through OIDC and set `BLOB_STORE_ID` to that store's ID. The Blob SDK uses the project's OIDC token with this ID. If you use `BLOB_READ_WRITE_TOKEN` instead, keep it server-side. Confirm the project identity also has Board access for the channel above. Never send either service's credentials to the browser.
 3. Set `E2E_FLOW_PROTECTED=1` only after verifying the protection settings. This flag is a deployment guard, not authentication. Anyone admitted by the deployment boundary can inspect runs, change baselines and edit Board tasks.
-4. Use the Next.js preset, `npm run build`, the default output directory and Node.js 24.x (at least 24.8.0). The dashboard uses the App Router in `app/` and Node.js API routes in `pages/api/`. The initial page can contain private run data. Don't use a static export or a shared cache for page or API responses. Verify that anonymous requests can't read the page, its React Server Component payload, or the API on any domain.
+4. In the isolated private deployment only, use a separate configuration instead of the repository's public `vercel.json`. Use the Next.js preset, `npm run build`, the default output directory and Node.js 24.x (at least 24.8.0). The dashboard uses the App Router in `app/` and Node.js API routes in `pages/api/`. The initial page can contain private run data. Don't use a static export or a shared cache for page or API responses. Verify that anonymous requests can't read the page, its React Server Component payload, or the API on any domain.
 5. Configure [signed uploads](server/README.md#signed-uploads) from trusted CI. Keep the signing key and `VERCEL_AUTOMATION_BYPASS_SECRET` on the trusted runner, never in fork jobs, test output, links or client code. Don't disable deployment protection for the runner.
 
 Screenshots can expose typed text, personal data, access tokens and third-party content. Use synthetic accounts and mask sensitive elements before capture. Review test names, failure messages and exported data as private evidence. Never commit run bundles or credentials.

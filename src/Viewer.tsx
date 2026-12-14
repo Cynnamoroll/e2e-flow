@@ -2,10 +2,9 @@
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, CircleCheck, CircleX, Maximize, Minus, Plus, X } from 'lucide-react'
+import { assetUrl } from './source'
 
-export function asset(hash: string) {
-  return `/api/asset?hash=${encodeURIComponent(hash)}`
-}
+export const asset = assetUrl
 
 type Source = 'approved' | 'current' | 'diff'
 export type ViewerItem = {

@@ -1,19 +1,26 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Columns3, Download, Ellipsis, History as RunsIcon, RefreshCw, Workflow } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, CircleAlert, Columns3, Download, Ellipsis, History as RunsIcon, RefreshCw, Workflow } from 'lucide-react'
 import type { Issue } from '../shared/board'
 import { ViewerProvider } from '../src/Viewer'
 import Board from '../src/Board'
 import Explorer from '../src/Explorer'
 import MapView from '../src/Map'
 import { isDistinctChange, review } from '../src/review'
+import { guest } from '../src/source'
 import { historyView, useRunHistory, type History } from './useRunHistory'
 
 type Props = { initialHistory: History | null }
-const tabs = [['Map', Workflow], ['Runs', RunsIcon], ['Issues', CircleAlert], ['Board', Columns3]] as const
+const pages = [['Map', Workflow], ['Runs', RunsIcon], ['Issues', CircleAlert], ['Board', Columns3]] as const
+const tabs = guest ? pages.filter(([name]) => name !== 'Board') : pages
 type Page = typeof tabs[number][0]
 type Places = Partial<Record<Page, string>>
+
+function currentRoute() {
+  if (guest && location.hash.split('?')[0] === '#board') history.replaceState(history.state, '', '#map')
+  return location.hash
+}
 
 function pageOf(hash: string): Page {
   const section = hash.split('?')[0]
@@ -110,10 +117,11 @@ function App({ initialHistory }: Props) {
   const { run, href } = workspace(page === 'Board' ? back : route, data, places)
   const projects = [...new Set(data?.runs.map(item => item.project))]
 
-  useEffect(() => { setHash(location.hash) }, [])
+  useEffect(() => { setHash(currentRoute()) }, [])
   useEffect(() => {
     function navigate() {
-      const destination = pageOf(location.hash)
+      const next = currentRoute()
+      const destination = pageOf(next)
       if (destination !== page && page !== 'Board') {
         const previous = route || '#map'
         positions.current[page] = scrollPosition(previous)
@@ -127,7 +135,7 @@ function App({ initialHistory }: Props) {
         }
       }
       resume()
-      setHash(location.hash)
+      setHash(next)
       if (destination !== 'Board') setTicket(undefined)
     }
     window.addEventListener('hashchange', navigate)
@@ -143,6 +151,7 @@ function App({ initialHistory }: Props) {
   }, [page])
 
   function report(issue: Issue) {
+    if (guest) return
     setTicket(issue)
     location.hash = 'board'
   }
@@ -153,9 +162,11 @@ function App({ initialHistory }: Props) {
 
   return <>
     <title>{`${page} | e2e flow`}</title>
-    <header className="top shell">
-      <a className="shell-brand" href="#map" onClick={resume}><img src="/flow-mark.svg" width="28" height="28" alt=""/>e2e flow</a>
-      {page !== 'Board' && run && <>
+    <header className={guest ? 'top shell shell-demo' : 'top shell'}>
+      <a className="shell-brand" href="#map" onClick={resume} aria-label="e2e flow">
+        <img src="/flow-mark.svg" width="28" height="28" alt=""/><span>e2e flow</span>
+      </a>
+      {page !== 'Board' && run && (!guest || projects.length > 1) && <>
         <span className="shell-separator" aria-hidden="true">/</span>
         <label className="shell-project" title={run.project}>
           <span aria-hidden="true">{run.project}</span><ChevronDown size={13}/>
@@ -172,18 +183,23 @@ function App({ initialHistory }: Props) {
           <Icon size={16}/>{name}
         </a>)}
       </nav>
-      {page !== 'Board' && <Tools refresh={refresh} loading={loading}/>}
+      {guest ? <div className="sample-tools">
+        <div className="sample-label"><strong>Synthetic sample</strong><span>Read-only</span></div>
+        <a href="https://github.com/Cynnamoroll/e2e-flow#run-locally" target="_blank" rel="noopener noreferrer">
+          Run locally<ArrowUpRight size={15}/>
+        </a>
+      </div> : page !== 'Board' && <Tools refresh={refresh} loading={loading}/>}
     </header>
     <main className={`wrap content${page === 'Map' && data?.runs.length ? ' shell-map' : ''}`}
       onChangeCapture={() => { if (page === 'Issues') inspect() }}
       onClickCapture={event => {
         if ((event.target as Element).closest('button[aria-pressed], .map-controls')) inspect()
       }}>
-      {page === 'Board' ? <>
+      {!guest && page === 'Board' ? <>
         {back && <a className="shell-back" href={back}><ArrowLeft size={15}/>Back to {pageOf(back)}</a>}
         <Board issue={ticket} returnTo={back}/>
       </> : <>
-        {newer && seenId && seenId !== latestId && <div className="live-history" role="status">
+        {!guest && newer && seenId && seenId !== latestId && <div className="live-history" role="status">
           <a href={page === 'Map' ? '#map' : '#runs'} onClick={resume}>
             New run available <ArrowRight size={15}/>
           </a>

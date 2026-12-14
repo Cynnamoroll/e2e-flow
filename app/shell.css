@@ -58,8 +58,24 @@ body { padding-bottom: var(--bottom-nav) }
 .shell-tools .shell-more, .shell-tools > button > span, .shell-menu { display: none }
 .shell-back { gap: 7px; width: fit-content; margin: 0 0 16px; text-decoration: none; font-weight: 550 }
 .shell-back:hover { text-decoration: underline }
+.sample-tools, .sample-label, .sample-tools a { display: flex; align-items: center; white-space: nowrap }
+.sample-tools { margin-left: auto; gap: 20px; font-size: 13px }
+.sample-label { gap: 9px; color: var(--muted) }
+.sample-label strong { color: var(--ink); font-weight: 550 }
+.sample-label span { border-left: 1px solid var(--outline); padding-left: 9px; line-height: 1 }
+.sample-tools a {
+  gap: 5px; min-height: 36px; padding: 0 12px; border-radius: 7px; font-weight: 600;
+  color: var(--accent); background: var(--soft); text-decoration: none;
+}
+.sample-tools a:hover { background: #41365e }
+.shell-demo .shell-project { max-width: 16vw }
 .shell-map { padding: 0; max-width: none }
 .shell-map > .message { margin: 12px 16px }
+@media (max-width: 1100px) {
+  .sample-tools { gap: 14px }
+  .sample-label { flex-direction: column; gap: 2px; align-items: flex-start; font-size: 12px }
+  .sample-label span { border: 0; padding: 0; font-size: 11px }
+}
 @media (max-width: 980px) {
   .shell { gap: 12px }
   .shell-nav { gap: 5px; margin-left: 0 }
@@ -82,6 +98,8 @@ body { padding-bottom: var(--bottom-nav) }
     gap: 6px; padding-inline: 7px; font-size: 13px;
   }
   .shell-nav a[aria-current] { color: var(--accent) }
+  .shell-demo .shell-project { max-width: 28vw }
+  .shell-demo .shell-nav a { flex: 1; padding-inline: 0 }
   .shell-tools > :is(a, button:not(.shell-more)) { display: none }
   .shell-tools .shell-more { display: flex; width: 40px; margin-right: -9px }
   .shell-menu {
@@ -92,7 +110,16 @@ body { padding-bottom: var(--bottom-nav) }
   .shell-menu:popover-open { display: block }
   .shell-menu :is(a, button) { width: 100%; height: 44px; padding-inline: 14px; color: var(--ink); justify-content: start }
 }
+@media (max-width: 560px) {
+  .shell-demo { padding-inline: 12px; gap: 8px }
+  .shell-demo:has(.shell-project) .shell-brand span, .shell-demo .shell-separator { display: none }
+  .shell-demo .shell-project { font-size: 12px; gap: 2px }
+  .sample-tools { gap: 9px }
+  .sample-tools a { font-size: 12px; padding-inline: 8px; gap: 3px }
+}
 @media (max-width: 359px) {
   .shell-nav { padding-inline: 5px }
   .shell-nav a { gap: 4px; padding-inline: 4px }
+  .shell-demo .shell-brand { font-size: 15px; gap: 4px }
+  .sample-label { font-size: 11px }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Run } from '../shared/schema'
+import { guest } from '../src/source'
 
 export type History = { runs: Run[]; baselineId: string | null }
 type State = { latest: History | null; held?: History }
@@ -35,7 +36,7 @@ export function historyView({ latest, held }: State, hash: string) {
 export function useRunHistory(initialHistory: History | null) {
   const [state, setState] = useState<State>({ latest: initialHistory })
   const [error, setError] = useState(false)
-  const [loading, setLoading] = useState(!initialHistory)
+  const [loading, setLoading] = useState(!initialHistory && !guest)
   const request = useRef<AbortController | null>(null)
   const inspecting = useRef(false)
 
@@ -45,6 +46,8 @@ export function useRunHistory(initialHistory: History | null) {
   }, [])
 
   const refresh = useCallback(async (background = false) => {
+    // The guest build ships a fixed synthetic history and has no API to ask.
+    if (guest) return
     if (background && (document.hidden || request.current)) return
     request.current?.abort()
     const controller = new AbortController()
@@ -75,6 +78,7 @@ export function useRunHistory(initialHistory: History | null) {
   }, [])
 
   useEffect(() => {
+    if (guest) return
     const poll = () => void refresh(true)
     const visibility = () => {
       if (!document.hidden) return poll()

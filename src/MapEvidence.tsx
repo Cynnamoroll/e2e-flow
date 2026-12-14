@@ -6,6 +6,7 @@ import { bugDraft, failureSummary, failureTitle } from './failure'
 import type { FlowScope } from './graph'
 import { Brand, Motion } from './Observations'
 import type { Entry } from './review'
+import { guest } from './source'
 import { asset, useViewer } from './Viewer'
 import { diffGallery, drawDiff, journeyGallery } from './Visual'
 
@@ -147,7 +148,7 @@ export default function MapEvidence({ run, baseline, entries, index, failures, o
     </div>}
     <div className="me-actions">
       {before && after && <OpenDiff key={`${index}:${before}:${after}`} gallery={gallery} before={before} after={after}/>}
-      <button onClick={() => report(bugDraft(run.id, index, entry, active))}><Plus size={17}/>Draft bug</button>
+      {!guest && <button onClick={() => report(bugDraft(run.id, index, entry, active))}><Plus size={17}/>Draft bug</button>}
       <a href={href}>View step<ChevronRight size={15}/></a>
     </div>
   </section>

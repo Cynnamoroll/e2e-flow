@@ -9,6 +9,7 @@ import Visual from './Visual'
 import { asset, useViewer, type ViewerItem } from './Viewer'
 import { bugDraft, failureSummary, failureTitle } from './failure'
 import { failureIndices, isDistinctChange, precedingCheckpoint, review, reviewRun, runLabel, type Entry } from './review'
+import { guest } from './source'
 
 type Props = {
   runs: Run[]
@@ -238,7 +239,7 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
     <div className={`detailHead${plain ? ' plain' : ''}`}>
       <div className="review-heading">
         <Summary entry={entry} flow={flow.name}/>
-        <button className="action primary" onClick={draft}><Bug size={15}/>Draft bug</button>
+        {!guest && <button className="action primary" onClick={draft}><Bug size={15}/>Draft bug</button>}
       </div>
       {native && <div className="native-context">
         <strong>{native.label}</strong>
@@ -350,7 +351,8 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
         {baselineId && baselineId !== run.id && <a className="reference" href={link(baselineId)}>
           <BadgeCheck size={15}/>Baseline: {baselineId}
         </a>}
-        <Approval key={run.id} {...{ runId: run.id, baselineId, busy, refresh }}/>
+        {guest ? baselineId === run.id && <span className="badge good"><BadgeCheck size={16}/>Approved baseline</span> :
+          <Approval key={run.id} {...{ runId: run.id, baselineId, busy, refresh }}/>}
       </div>
     </div>
     <div className="workspace run-review">
