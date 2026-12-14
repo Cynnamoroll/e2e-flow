@@ -101,6 +101,33 @@ test('native failed wrappers defer to their own children, not unrelated identica
   assert.equal((await cards(legacy.id)).length, 2)
 })
 
+test('a checkpoint keeps the link through nested test.step failures once per attempt', async () => {
+  const group = (index: number, parent?: number): Step => ({
+    ...failed, error: undefined, native: { kind: 'step', api: 'test.step', index, parent },
+  })
+  const assertion = (index: number, parent: number): Step => ({
+    ...failed, native: { kind: 'assertion', api: 'expect.toHaveText', index, parent },
+  })
+  const run = report('mixed', [
+    { ...group(0), checkpoints: [checkpoint] },
+    { ...passed, name: 'browser.evaluate' },
+    { ...passed, name: 'flow-checkpoint', screenshot: checkpoint.screenshot },
+    group(3, 0), assertion(4, 3),
+  ])
+  const [attempt] = run.flows[0].attempts
+  run.flows[0].attempts.push({ ...attempt, steps: [
+    { ...group(0), checkpoints: [checkpoint] },
+    group(1, 0), group(2, 1), assertion(3, 2), assertion(4, 2),
+    { ...group(5), error }, group(6, 5), assertion(7, 6),
+    { ...group(8), checkpoints: [checkpoint] }, group(9, 8),
+    { ...assertion(10, 9), error: 'independent error' },
+    assertion(11, 0),
+  ] })
+  await ensureFailureBugs(run)
+  assert.deepEqual((await cards(run.id)).map(c => c.url).sort(),
+    [0, 5, 9, 10, 12, 13, 15, 16].map(i => `/#issues?run=mixed&step=${i}`).sort())
+})
+
 test('no passing or flaky runs, no probe-only bugs, no invented step links', async () => {
   for (const status of ['passed', 'flaky'] as const) {
     assert.equal(await fileFailureBugs({ ...report(status), status }, async () => assert.fail('unexpected Board')), 0)

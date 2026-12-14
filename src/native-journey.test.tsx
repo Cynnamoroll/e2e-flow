@@ -53,13 +53,30 @@ test('attempt images stay outside step evidence and unavailable observations do 
   assert.doesNotMatch(html, /aria-label="Evidence"|Highlight diff/)
 })
 
-test('checkpoint and legacy attempts retain their folded runner rows', () => {
+test('a checkpoint keeps native actions, assertions and chapter links visible alongside its folded probes', () => {
   const run = fixture()
   const [first, second] = run.flows[0].attempts
-  first.steps[0].checkpoints.push({ name: 'Visit' })
+  const screenshot = 'c'.repeat(64)
+  first.steps[0].checkpoints.push({ name: 'Visit', screenId: 'visit', screenshot })
+  const pass = { status: 'passed' as const, durationMs: 3, checkpoints: [] }
+  first.steps.splice(1, 0,
+    { ...pass, name: 'browser.evaluate', native: { index: 1, parent: 0, kind: 'resource', api: 'browser.evaluate' } },
+    { ...pass, name: 'flow-checkpoint', screenshot, native: { index: 2, parent: 0, kind: 'app', api: 'app.screenshot' } },
+    { ...pass, name: 'Verify', native: { index: 3, parent: 0, kind: 'assertion', api: 'expect.toHaveText' } })
   for (const step of second.steps) delete step.native
-  const html = render(run, 0)
-  assert.match(html, /3 runner steps/)
-  assert.match(html, /4 runner steps/)
-  assert.doesNotMatch(html, /data-kind=/)
+  const html = render(run, 5)
+  assert.deepEqual([...html.matchAll(/class="step" href="#runs\?run=native&amp;step=(\d+)&amp;flow=Pay"/g)]
+    .map(match => Number(match[1])), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  const groups = [...html.matchAll(/<details class="trace-steps".*?<\/details>/g)].map(match => match[0])
+  assert.deepEqual(groups.map(group => group.match(/(\d+) runner steps/)?.[1]), ['2', '4'])
+  assert.match(groups[0], /browser\.evaluate.*flow-checkpoint/)
+  assert.doesNotMatch(groups[0], /Verify|Cart|Receipt/)
+  assert.doesNotMatch(groups[1], /data-kind=/)
+  assert.match(html, /step=4&amp;flow=Pay" data-kind="Chapter"/)
+  assert.match(html, /step=5&amp;flow=Pay" aria-current="step" data-kind="Action"/)
+  assert.match(html, /step=6&amp;flow=Pay" data-kind="Assertion"/)
+  assert.match(html, /<code>locator\.click<\/code>.*step=4&amp;flow=Pay">Inside Cart/)
+  assert.match(render(run, 3), /<code>expect\.toHaveText<\/code>.*step=0&amp;flow=Pay">Inside Shop \/ Visit/)
+  assert.match(render(run, 0), /node=visit&amp;visit=0/)
+  assert.match(render(run, 2), /class="trace-steps" open=""/)
 })

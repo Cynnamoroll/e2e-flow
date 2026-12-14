@@ -57,30 +57,31 @@ function Marker({ entry, changed }: { entry: Entry; changed: boolean }) {
 
 type Trace = { run: Run; entries: Entry[]; index: number; params: URLSearchParams }
 
-type NativeRow = { label: string; api?: string; parent?: number; depth: number }
+type NativeRow = { label: string; api?: string; parent?: number; depth: number; probe: boolean }
 
 function nativeRows(run: Run, entries: Entry[]) {
   const rows = new Map<number, NativeRow>()
   const positions = new Map<number, { position: number; depth: number }>()
   let group: Attempt | undefined
-  let hasCheckpoints = false
-  entries.forEach(({ flowIndex, attemptIndex, stepIndex }, i) => {
+  entries.forEach(({ flowIndex, attemptIndex, stepIndex, capture, title }, i) => {
     if (attemptIndex === undefined || stepIndex === undefined) return
     const attempt = run.flows[flowIndex].attempts[attemptIndex]
     if (attempt !== group) {
       group = attempt
       positions.clear()
-      hasCheckpoints = attempt.steps.some(step => step.checkpoints.length)
     }
     const native = attempt.steps[stepIndex].native
-    if (hasCheckpoints || !native) return
+    if (!native) return
     // Native parent indexes restart on retries and are not dashboard step numbers.
     const parent = native.parent === undefined ? undefined : positions.get(native.parent)
     const depth = parent ? parent.depth + 1 : 0
     const assertion = native.kind === 'assertion' || native.api === 'agent.assert'
-    const label = native.kind === 'step' ? 'Chapter' : assertion ? 'Assertion' : 'Action'
-    rows.set(i, { label, api: native.api, parent: parent?.position, depth })
-    positions.set(native.index, { position: i, depth })
+    const label = capture ? 'Checkpoint' : native.kind === 'step' ? 'Chapter' : assertion ? 'Assertion' : 'Action'
+    // A checkpoint's verify callback can add real assertions alongside its two capture helpers.
+    const probe = label === 'Action' && !!parent && !!entries[parent.position].capture &&
+      (title === 'browser.evaluate' || title === 'flow-checkpoint')
+    rows.set(i, { label, api: native.api, parent: parent?.position, depth, probe })
+    if (!positions.has(native.index)) positions.set(native.index, { position: i, depth })
   })
   return rows
 }
@@ -134,7 +135,7 @@ function Journey({ run, entries, index, params, indices, native }: Trace & { ind
       flush()
       rows.push(<h3 key={`group-${i}`}>{item.flow}</h3>)
     }
-    if (native.has(i) || item.capture || item.failure || !item.passed || item.stepIndex === undefined ||
+    if (native.get(i)?.probe === false || item.capture || item.failure || !item.passed || item.stepIndex === undefined ||
         isDistinctChange(item, i, entries) || (item.after && item.title !== 'flow-checkpoint')) {
       flush()
       rows.push(step(i))

@@ -5,21 +5,23 @@ import { openBoard } from './board.ts'
 function nativeRepeats(run: Run) {
   const repeats = new Set<Step>()
   for (const flow of run.flows) for (const attempt of flow.attempts) {
-    const parents = new Map<number, Step>()
+    const parents = new Map<number, { step: Step; checkpoint?: Step }>()
     const claimed = new Set<Step>()
     for (const step of attempt.steps) {
       const native = step.native
       if (!native || step.status !== 'failed') continue
-      // e2e test.step omits its own error only when propagating a child's exception.
-      if (native.kind === 'step' && step.error === undefined) parents.set(native.index, step)
-      if (native.parent === undefined || native.parent >= native.index) continue
-      const parent = parents.get(native.parent)
-      if (!parent) continue
-      if (!parent.checkpoints.length) repeats.add(parent)
-      else if (step.error && step.error === attempt.error && !claimed.has(parent)) {
+      const parent = native.parent !== undefined && native.parent < native.index
+        ? parents.get(native.parent) : undefined
+      const checkpoint = parent?.checkpoint
+      // Only failed test.step groups without their own error propagate a child's exception.
+      if (native.kind === 'step' && step.error === undefined) {
+        parents.set(native.index, { step, checkpoint: step.checkpoints.length ? step : checkpoint })
+      }
+      if (parent && !parent.step.checkpoints.length) repeats.add(parent.step)
+      if (checkpoint && step.error && step.error === attempt.error && !claimed.has(checkpoint)) {
         // Prefer the mapped checkpoint for one propagated failure, never other identical assertions.
         repeats.add(step)
-        claimed.add(parent)
+        claimed.add(checkpoint)
       }
     }
   }
