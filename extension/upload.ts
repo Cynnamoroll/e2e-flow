@@ -1,10 +1,11 @@
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute } from 'node:path'
+import { lstat, open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { runIdSchema, runSchema, type Run } from '../shared/schema.ts'
 import { uploadLifetimeSeconds, uploadMessage } from '../shared/upload-signature.ts'
+import { ConnectionError, readRegularFileStrict, resolveGuidedUpload, type TeamTarget } from './connection.ts'
 
 export const digest = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
 export const root = '.e2e-flow/bundles'
@@ -52,19 +53,80 @@ export function hashes(run: Run) {
   return set
 }
 
-type Delivery = { boardPending: boolean; url?: string }
+type Delivery = { boardPending: boolean; url?: string; receiptError?: string }
 const batchSize = 100
 
-async function receipt(dir: string, runId: string, result?: Delivery) {
+async function receipt(dir: string, runId: string, result?: Delivery, mode?: 'team-guided') {
   const status = !result ? 'failed' : result.boardPending ? 'pending' : 'uploaded'
+  const dest = `${dir}/delivery.json`
+  const existing = await lstat(dest).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)) {
+    throw new UploadError('refusing to overwrite linked or non-regular delivery.json')
+  }
   const temporary = `${dir}/.delivery-${randomUUID()}.tmp`
   try {
-    await writeFile(temporary, JSON.stringify({ runId, status, url: result?.url }), { mode: 0o600, flag: 'wx' })
-    await rename(temporary, `${dir}/delivery.json`)
+    await writeFile(temporary, JSON.stringify({ runId, status, url: result?.url, ...(mode ? { mode } : {}) }), { mode: 0o600, flag: 'wx' })
+    await rename(temporary, dest)
   } catch (error) {
     await unlink(temporary).catch(() => {})
     throw error
   }
+}
+
+export async function uploadGuided(
+  dir: string,
+  projectRoot: string,
+  signal: AbortSignal,
+  expectedId?: string,
+  expectedTarget?: TeamTarget,
+  processEnv: Record<string, string | undefined> = process.env,
+): Promise<Delivery> {
+  let runId = expectedId
+  let result: Delivery | undefined
+  let uploadError: unknown
+  try {
+    const manifestPath = resolve(dir, 'run.json')
+    let body: Buffer
+    try {
+      body = await readRegularFileStrict(manifestPath, { maxBytes: 4_000_000 })
+    } catch {
+      throw new UploadError('bundle manifest is missing, linked, or unreadable')
+    }
+    const run = runSchema.parse(JSON.parse(body.toString()))
+    runId ??= run.id
+    if (run.id !== runId) throw new UploadError('bundle run ID mismatch')
+    let resolved
+    try {
+      resolved = await resolveGuidedUpload(projectRoot, dir, runId, body, expectedTarget, processEnv)
+    } catch (error) {
+      if (error instanceof ConnectionError) throw new UploadError(error.message)
+      throw new UploadError('guided Team connection or binding is invalid')
+    }
+    if (run.project !== resolved.binding.project) throw new UploadError('bundle project mismatch')
+    result = await deliver(dir, resolved.env, signal, body, run)
+  } catch (error) {
+    uploadError = error
+  }
+  let receiptError: string | undefined
+  const id = runIdSchema.safeParse(runId ?? basename(dir)).data
+  const dirExists = await lstat(dir).then(info => info.isDirectory() && !info.isSymbolicLink(), () => false)
+  if (id && dirExists) {
+    try {
+      await receipt(dir, id, result, 'team-guided')
+    } catch {
+      receiptError = 'failed to update delivery.json; any existing receipt may be stale'
+    }
+  }
+  if (uploadError) {
+    if (receiptError) {
+      throw new UploadError(`${reason(uploadError)}; ${receiptError}`)
+    }
+    throw uploadError
+  }
+  return receiptError ? { ...result!, receiptError } : result!
 }
 
 export async function upload(dir: string, env: Record<string, string | undefined>, signal: AbortSignal, expectedId?: string): Promise<Delivery> {
@@ -156,5 +218,7 @@ export function boardWarning(id: string, command = 'node --import tsx extension/
 }
 
 export function reason(error: unknown) {
-  return error instanceof UploadError ? error.message : 'check configuration, bundle and connectivity'
+  return error instanceof UploadError || error instanceof ConnectionError
+    ? error.message
+    : 'check configuration, bundle and connectivity'
 }

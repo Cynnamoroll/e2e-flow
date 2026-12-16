@@ -2,17 +2,26 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { Reporter, Report } from 'e2e'
-import { attemptObservationsSchema, checkpointSchema, nativeApiSchema, runSchema, type Run, type Attempt, type Step } from '../shared/schema.ts'
-import { boardWarning, digest, root, settings, upload, reason } from './upload.ts'
+import { attemptObservationsSchema, checkpointSchema, nativeApiSchema, runIdSchema, runSchema, type Run, type Attempt, type Step } from '../shared/schema.ts'
+import { boardWarning, digest, root, settings, upload, uploadGuided, reason } from './upload.ts'
 import { bundleImages, evidenceFile, relativeFile } from './evidence.ts'
+import { createGuidedRunId, parseTeamUrl, validateBrowser, validateViewport, writeBundleBinding, type TeamTarget } from './connection.ts'
 
 type Result = Report['run']['results'][number]
 type RecordAttempt = Result['attempts'][number]
 type Artifact = RecordAttempt['artifacts'][number]
 type NativeStep = RecordAttempt['steps'][number]
 export type ReporterOptions = Pick<Run, 'project' | 'browser' | 'viewport' | 'branch' | 'commit' | 'job'> &
-  { sync?: boolean; observations?: boolean }
-type LocalOptions = { project?: never; sync?: false; observations?: boolean }
+  { team?: never; sync?: boolean; observations?: boolean }
+export type GuidedTeamOptions = Pick<Run, 'branch' | 'commit' | 'job'> & {
+  team: string
+  browser: string
+  viewport: { width: number; height: number }
+  project?: never
+  sync?: boolean
+  observations?: boolean
+}
+type LocalOptions = { project?: never; team?: never; sync?: false; observations?: boolean }
 
 function context(value?: string) {
   return value && value.length <= 1024 && !/[\x00-\x1f\x7f]/.test(value) ? value : undefined
@@ -24,9 +33,9 @@ function errorMessage(error: RecordAttempt['error']) {
 }
 
 export async function record(report: Report, artifactsRoot: string, options: ReporterOptions,
-  projectRoot: string | null = process.cwd(), saved = false, outputRoot = root) {
+  projectRoot: string | null = process.cwd(), saved = false, outputRoot = root, runId: string = randomUUID()) {
   const source = report.run
-  const id = randomUUID()
+  const id = runIdSchema.parse(runId)
   const dir = `${outputRoot}/${id}`
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const run: Run = {
@@ -170,26 +179,70 @@ export async function record(report: Report, artifactsRoot: string, options: Rep
       status: result.status, attempts,
     })
   }
-  await writeFile(`${dir}/run.json`, JSON.stringify(runSchema.parse(run)), { mode: 0o600 })
-  return { dir, run }
+  const manifestBytes = Buffer.from(JSON.stringify(runSchema.parse(run)))
+  await writeFile(`${dir}/run.json`, manifestBytes, { mode: 0o600 })
+  return { dir, run, manifestBytes }
 }
 
-export function flowReporter(options: ReporterOptions | LocalOptions = {}): Reporter {
+export function flowReporter(options: ReporterOptions | GuidedTeamOptions | LocalOptions = {}): Reporter {
+  let guidedTarget: TeamTarget | undefined
+  let guidedBrowser: string | undefined
+  let guidedViewport: { width: number; height: number } | undefined
+  let guidedRecordBase: Pick<ReporterOptions, 'observations' | 'branch' | 'commit' | 'job'> | undefined
+  if (options.team !== undefined) {
+    if ((options as { project?: unknown }).project !== undefined) {
+      throw new Error('e2e-flow: do not specify both team and project in flowReporter()')
+    }
+    guidedTarget = parseTeamUrl(options.team)
+    guidedBrowser = validateBrowser(options.browser)
+    guidedViewport = validateViewport(options.viewport)
+    guidedRecordBase = {
+      observations: options.observations,
+      branch: options.branch,
+      commit: options.commit,
+      job: options.job,
+    }
+  }
   return {
     name: 'e2e-flow',
     async onRunFinished({ report, artifactsRoot, projectRoot }, signal) {
       let bundle
-      const local = options.project === undefined
-      try {
-        bundle = await record(report, artifactsRoot, local
+      const guided = guidedTarget !== undefined
+      const local = !guided && options.project === undefined
+      const recordOptions: ReporterOptions = guidedTarget
+        ? {
+            project: guidedTarget.project,
+            browser: guidedBrowser,
+            viewport: guidedViewport,
+            ...guidedRecordBase,
+          }
+        : options.project === undefined
           ? { project: report.run.project.id, observations: options.observations }
-          : options, projectRoot)
+          : options
+      try {
+        bundle = await record(
+          report,
+          artifactsRoot,
+          recordOptions,
+          projectRoot,
+          false,
+          root,
+          guided ? createGuidedRunId() : undefined,
+        )
       }
       catch {
         console.error('e2e-flow: recording failed; retain original report and artifacts')
         return
       }
       console.error(`e2e-flow: saved ${bundle.dir}`)
+      if (guided) {
+        try {
+          await writeBundleBinding(bundle.dir, bundle.run.id, bundle.manifestBytes, guidedTarget!)
+        } catch (error) {
+          console.error(`e2e-flow: sync failed (${reason(error)}); bundle retained without binding`)
+          return
+        }
+      }
       if (local || options.sync === false) {
         const path = resolve(bundle.dir)
         if (/[\x00-\x1f\x7f]/.test(path)) {
@@ -199,12 +252,17 @@ export function flowReporter(options: ReporterOptions | LocalOptions = {}): Repo
         }
         return
       }
-      const command = import.meta.url.endsWith('.js') ? 'e2e-flow retry' : 'node --import tsx extension/retry.ts'
+      const command = import.meta.url.endsWith('.js')
+        ? (guided ? 'npx --no-install e2e-flow retry' : 'e2e-flow retry')
+        : 'node --import tsx extension/retry.ts'
       try {
-        const { boardPending, url } = await upload(bundle.dir, await settings(), signal, bundle.run.id)
+        const { boardPending, url, receiptError } = guided
+          ? await uploadGuided(bundle.dir, projectRoot ?? process.cwd(), signal, bundle.run.id, guidedTarget)
+          : await upload(bundle.dir, await settings(), signal, bundle.run.id)
         if (url) console.error(`e2e-flow: Run: ${url}`)
         if (boardPending) console.warn(`e2e-flow: ${boardWarning(bundle.run.id, command)}`)
         else console.error(`e2e-flow: uploaded ${bundle.run.id}`)
+        if (receiptError) console.error(`e2e-flow: receipt storage error (${receiptError})`)
       } catch (error) {
         console.error(`e2e-flow: sync failed (${reason(error)}); retry: ${command} ${bundle.run.id}`)
       }

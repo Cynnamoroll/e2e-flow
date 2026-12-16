@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, '..')
 const output = resolve(process.argv[2] || 'dist')
 const temp = await mkdtemp(join(tmpdir(), 'flow-reporter-'))
 const manifest = {
-  name: 'e2e-flow-reporter', version: '0.1.0-rc.3.source.0', license: 'MIT', type: 'module',
+  name: 'e2e-flow-reporter', version: '0.1.0-rc.3.source.1', license: 'MIT', type: 'module',
   description: 'Local and team journey reporter for e2e web suites',
   engines: { node: '>=24.8.0 <25' },
   peerDependencies: { e2e: '0.26.1', '@e2e-dev/web': '0.17.2' },

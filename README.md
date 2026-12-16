@@ -1,64 +1,81 @@
 # e2e flow
 
-Review the web tests you already run with `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Inspect recorded steps in **Runs**, add screenshots where you need them, and compare checkpoints against an approved run.
+Explore recorded user flows and compare screenshots, brand tokens, motion, and test assertions against an approved run for web suites using `e2e@0.26.1` and `@e2e-dev/web@0.17.2` on Node.js `24.8.0` or later in the `24.x` line (`>=24.8.0 <25`).
 
-**Already have a report?** [Start with your existing suite](docs/adoption.md). From the full dashboard directory, run `npm ci` and `npm run build` once with Node.js 24.8 or later in the 24.x line. Then open a trusted, completed report:
+## Connect an existing suite to a private Team project
+
+For an existing private Team project and a compatible separate ESM npm suite (`"type": "module"`, `e2e@0.26.1`, `@e2e-dev/web@0.17.2`), run `npm ci` once in the **dashboard directory**, then preview the guided setup using the suite's actual browser, viewport, and canonical trusted HTTPS project URL:
 
 ```sh
-npm run review -- /absolute/path/to/.e2e/report.json
+npm run connect -- --suite "/absolute/path/to/suite" --team https://flow.example.invalid:9443/p/alpha --browser chromium --viewport 900x600
 ```
 
-Use the actual report path if you changed the output directory. Keep `results/` beside the report for attached images. Open the printed loopback link. This temporary review doesn't install anything in the test project, run tests, upload evidence, or file issues. It shows the saved result, not the outcome of a later command. Press Ctrl+C to discard the review.
+Preview makes no writes and does not evaluate suite config. After reviewing the planned paths, dependency/lockfile changes, and evidence disclosure, re-run the exact same command with `--apply`:
 
-- **Public walkthrough:** Explore **Map**, **Runs**, and **Issues** with synthetic Paper Shop samples. No sign-in. The [static demo](#build-the-public-walkthrough) has no API, uploads, live Board, Factory sync, or private team data.
-- **[Run locally](#run-locally)** without an account. [Try the Paper Shop pilot](#sync-a-run) or [connect your own tests](#instrument-your-tests). Upload runs, approve baselines, and manage bugs on your local Board.
-- **[Self-host a private team workspace](docs/team.md)** on one Linux host. Sign in individually, grant project roles, and connect existing suites with the [installable reporter](docs/team.md#connect-an-existing-suite) and [CI example](examples/team-ci/README.md). No hosted service or npm publication is required.
+```sh
+npm run connect -- --suite "/absolute/path/to/suite" --team https://flow.example.invalid:9443/p/alpha --browser chromium --viewport 900x600 --apply
+```
 
-Team mode is a release candidate. Use `npm run team:start` only after setting up the production build, private workspace, and TLS. The local instructions below use a different launcher and upload token. Never expose the local launcher, full backend, or private results on the public walkthrough domain.
+Follow the [canonical guided adoption procedure](docs/adoption.md#connect-a-suite-to-a-private-team-project) to finish setup: transfer only the generated public SPKI file to your Team operator to register on the Team server from a server-side path via `npm run team:admin`, paste the printed `flowReporter({ team, browser, viewport })` snippet into `e2e.config.ts` (preserving existing reporters or `'list'`), and run your suite's ordinary test command thereafter. `team` opts into an automatic Team delivery attempt even without `project` (unless `sync: false` is set). Delivery is attempted, not guaranteed, and native test exits are unaffected; check `delivery.json` (an absent or stale receipt is not confirmation, including on a receipt storage error) and run manual upload-only retry from the suite root with `npx --no-install e2e-flow retry RUN_ID` if needed.
+
+For Team server setup, manual `project` + environment variables, and CI jobs, see the [Team operator guide](docs/team.md) and [CI example](examples/team-ci/README.md).
+
+## Other ways to explore or run locally
+
+- **Static Kestrel guest map:** Open [https://e2e-flow.vercel.app/](https://e2e-flow.vercel.app/) to browse the read-only synthetic **Kestrel** 108-screen guest map (`kestrel-248` compared against approved baseline `kestrel-247`) across **Map**, **Runs**, and **Issues**. No sign-in or uploads. The [static guest build](#build-the-public-walkthrough) has no API, live Board, Factory sync, or private team data.
+- **Review a saved web report locally:** Open a trusted, completed `e2e@0.26.1` `report-1` JSON file without editing tests or installing a reporter. See [Open a saved run](docs/adoption.md#open-a-saved-run).
+- **Save local bundles only:** Append plain `flowReporter()` (without `team` or `project`) to `e2e.config.ts` to keep every run local under `.e2e-flow/bundles/` without uploading. See [Save a local bundle on every run](docs/adoption.md#save-a-local-bundle-on-every-run).
+- **Local single-user dashboard:** [Run locally](#run-locally) on loopback (`http://127.0.0.1:5173`) to sync your own tests, approve baselines, and track bugs on your local Board, or try the [optional Paper Shop pilot](#optional-paper-shop-pilot).
 
 ## Run locally
 
-Use Node.js 24.8.0 or later in the 24.x line and npm. Run the commands below from the checkout or extracted `e2e-flow/` directory. The dashboard, API, and Board run on your computer. You don't need a Vercel project, a paid plan, or a login.
+Use Node.js `24.8.0` or later in the `24.x` line (`>=24.8.0 <25`) and npm. Run the commands below from the **dashboard directory** (your `e2e-flow` checkout or extracted directory). The dashboard, API, and Board run locally on loopback; you don't need a Vercel project, a paid plan, or a login. Keep Team (`E2E_FLOW_TEAM_*`), signing (`E2E_FLOW_UPLOAD_PUBLIC_KEY`, `E2E_FLOW_UPLOAD_PRIVATE_KEY_FILE`), `E2E_FLOW_PROJECT`, and hosted/Vercel (`VERCEL*`, `BLOB_*`, `E2E_FLOW_PROTECTED`) variables unset for single-user local mode.
 
-**For the pilot or your own uploads**, create a private, untracked `.env.local` before starting the server. This command generates a local token without printing it. It won't overwrite an existing file:
+**For your own local uploads or the optional pilot**, create a private, untracked `.env.local` in the dashboard directory before starting the server. This command generates a local token without printing it and won't overwrite an existing file:
 
 ```sh
 node -e "require('node:fs').writeFileSync('.env.local', 'E2E_FLOW_UPLOAD_TOKEN=' + require('node:crypto').randomBytes(32).toString('hex') + '\n', { mode: 0o600, flag: 'wx' })"
 ```
 
-If the file already exists, set `E2E_FLOW_UPLOAD_TOKEN` in it to a secret generated from at least 32 random bytes. Both the server and runner read this file. Shell variables take precedence. Restart the server if you change the token. Never prefix a secret with `NEXT_PUBLIC_`. Skip the token if you only want to browse existing local history.
+If `.env.local` already exists, set `E2E_FLOW_UPLOAD_TOKEN` to a secret generated from at least 32 random bytes. Both the local server and runner read `.env.local` from their own working directory; shell variables take precedence. Restart the server if you change the token. Never prefix a secret with `NEXT_PUBLIC_`, and never commit `.env.local`. Skip the token if you only want to browse existing local history.
 
-**Start the full app** in the first terminal:
+**Start the full app** in the first terminal (from the **dashboard directory**):
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the URL printed by the launcher, normally [http://127.0.0.1:5173](http://127.0.0.1:5173). Next.js serves the dashboard and API on loopback. The token protects uploads, not local viewing or editing. Don't expose the server through a tunnel or reverse proxy.
+Open the URL printed by the launcher, normally [http://127.0.0.1:5173](http://127.0.0.1:5173). Next.js serves the dashboard and API on loopback. The token protects uploads only, not local viewing or editing. Don't expose the server through a tunnel or reverse proxy.
 
-An empty dashboard is expected on first launch. Leave it running and [sync the pilot in a second terminal](#sync-a-run), [set up the reporter](extension/README.md), or [restore an export](#move-run-history).
+An empty dashboard is expected on first launch. Leave it running and [connect your own tests](#instrument-your-tests), [restore an export](#move-run-history), or try the [optional Paper Shop pilot](#optional-paper-shop-pilot).
 
 For a local production build, stop the development server, run `npm run build`, then run `npm start`. Use the project's launchers, not `next dev` or `next start`: local history requires the launcher's loopback checks. To use another port, run `npm run dev -- --port 5174` or `npm start -- --port 5174` and change the runner URL to match.
 
-The server stores run history in `.e2e-flow/store` and local Board tasks in `.e2e-flow/board`. Set `E2E_FLOW_STORE_DIR` or `E2E_FLOW_BOARD_DIR` before launch to use a different directory.
+The server stores run history in `.e2e-flow/store` and local Board tasks in `.e2e-flow/board` under the dashboard directory. Set `E2E_FLOW_STORE_DIR` or `E2E_FLOW_BOARD_DIR` before launch to use a different directory.
 
-## Sync a run
+## Optional: Paper Shop pilot
 
-Leave the local server running. In a second terminal in the same directory, install Chromium for the web runner and point the pilot at the loopback URL printed by the launcher. Change the port below if needed. **Never use the public demo URL for `E2E_FLOW_URL`.** The pilot uploads two runs and creates two bugs on your local Board.
+Use this optional synthetic pilot only to test local loopback sync, baseline comparison, and local Board filing without connecting your own suite.
+
+Leave the local server from [Run locally](#run-locally) running. Open a second terminal in the **same dashboard directory** so it reads the same `.env.local` upload token. Before running, keep `E2E_FLOW_PROJECT` unset (run `unset E2E_FLOW_PROJECT` if set) and ensure no Team or hosted/Vercel settings (`E2E_FLOW_TEAM_*`, `E2E_FLOW_UPLOAD_PRIVATE_KEY_FILE`, `E2E_FLOW_UPLOAD_PUBLIC_KEY`, `E2E_FLOW_TRUSTED_HOST`, `VERCEL*`, `BLOB_*`, `E2E_FLOW_PROTECTED`) are set in the shell or `.env.local`. Point `E2E_FLOW_URL` at the loopback URL printed by the launcher (change the port if needed). **Never use `https://e2e-flow.vercel.app/` for `E2E_FLOW_URL`.**
 
 ```sh
-npx e2e-web install chromium
+npx --no-install e2e-web install chromium
 export E2E_FLOW_URL=http://127.0.0.1:5173
 npm run pilot
 ```
 
-The pilot serves a synthetic shop on loopback. All three tests pass in the first run. The pilot then changes the receipt and total: the screenshot and text assertions **should fail** while the cart test still passes. The pilot checks the runner exit codes, not delivery. Look for two `e2e-flow: uploaded` messages. If you see `Board bugs pending`, the run reached the dashboard but filing needs a retry.
+The pilot serves a synthetic shop on loopback and executes two runs back to back. All three tests pass in the first run. The pilot then changes the receipt and total: the screenshot and text assertions **should fail** while the cart test still passes. **Verify both uploads:** `npm run pilot` checks only the runner exit codes (`0` then `1`), not delivery. Confirm the terminal prints two `e2e-flow: uploaded` messages before opening the dashboard. If either run prints `e2e-flow: sync failed` or `Board bugs pending`, check your URL, token, and unset variables, then run `npm run retry -- RUN_ID` from the dashboard directory.
 
 1. Open **Runs**. Both runs appear automatically. Select the passing run, review it, then choose **Approve as baseline** and **Confirm approval**.
-2. Select the failed run and open **Map**. On desktop, use **Next failure** and **Previous failure** to inspect the screenshot mismatch and the two steps reporting the same receipt total error. The test expected `$24.00` and saw `$42.00`.
+2. Select the failed run and open **Map**. On desktop, use **Next bug** and **Previous bug** to inspect the screenshot mismatch and the two steps reporting the same receipt total error. The test expected `$24.00` and saw `$42.00`.
 3. At **Receipt total → Confirm**, choose **Compare** to see where the receipt changed. Close the viewer and inspect **Motion** under **More evidence** to compare the approved 220 ms ease-out animation with the current 650 ms ease-in animation.
 4. Open **Board**. Look for two unassigned bugs in **To do**, one for the screenshot assertion and one for the total. Choose **Open evidence** to see the corresponding failure in **Issues**. Map counts failed steps, not separate defects.
+
+## Team operator guide
+
+For a shared private deployment on one Linux host, follow the separate [Team operator guide](docs/team.md) and [CI example](examples/team-ci/README.md). Team mode is a release candidate that runs a dedicated HTTPS launcher (`npm run team:start`) with workspace v2, TLS, individual sign-in, project roles, and project-scoped Ed25519 runner keys, separate from the local loopback launcher (`npm run dev` / `npm start`) and bearer upload token above. Never expose the local launcher, full backend, or private results on the public guest domain.
 
 ## Follow incoming runs
 
@@ -72,15 +89,15 @@ The public walkthrough shows a fixed sample. Team mode checks membership before 
 
 ### Review existing web tests
 
-For ongoing local review, [install the reporter tarball](extension/PACKAGE.md) and import `flowReporter` from `e2e-flow-reporter`. Append `flowReporter()` to your existing `reporters` in `e2e.config.ts`. If you used the default console output, set `reporters: ['list', flowReporter()]`. Keep your command, tests, retries, and web engine. Run your suite as usual, then run the printed `npm run review -- --bundle …` command from the built dashboard directory. The shorthand saves locally even if upload settings exist.
+For ongoing local review in an ESM suite using `e2e@0.26.1` and `@e2e-dev/web@0.17.2`, [install the reporter tarball](docs/adoption.md#save-a-local-bundle-on-every-run) (or see [extension/PACKAGE.md](extension/PACKAGE.md)) in your **test project** and import `flowReporter` from `e2e-flow-reporter`. Append `flowReporter()` to your existing `reporters` in `e2e.config.ts`, preserving any reporters you already configure; if you used the default console output, set `reporters: ['list', flowReporter()]`. Keep your command, tests, retries, and web engine. Run your suite as usual from the **test project**, then run the printed `npm run review -- --bundle …` command from the built **dashboard directory**. Calling `flowReporter()` without `team` or `project` always saves locally under `.e2e-flow/bundles/` and never uploads, even if upload settings exist.
 
 For each attempt, **Runs** keeps the recorded step order, parent relationships, step kinds, and API names when available. You can distinguish actions from assertions and inspect nested `test.step` groups. The runner decides which checks passed or failed. A missing image doesn't change the result.
 
 Use a stable project and the actual browser and viewport of one target per run. For a [saved report](docs/team.md#recover-without-rerunning-tests), pass the original `--browser` and `--viewport` on import. In team mode, a run missing either value is review-only. You can't compare it, approve it as a baseline, or use it to verify a fix.
 
-To request delivery, use `flowReporter({ project, browser, viewport })` with an explicit project. For single-user sync, leave `E2E_FLOW_PROJECT` unset, set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173`, and use the same `E2E_FLOW_UPLOAD_TOKEN` as the local server. If your tests live in another directory, set both values there too. Don't include a path, query, credentials, or fragment in the URL. For team sync, use [project-scoped signing keys](docs/team.md#register-a-runner) and the private HTTPS origin instead.
+Specifying `team` in `flowReporter({ team, browser, viewport })` opts into guided Team delivery even without `project` (unless you set `sync: false`); see [Connect a suite to a private Team project](docs/adoption.md#connect-a-suite-to-a-private-team-project). Specifying an explicit `project` in `flowReporter({ project, browser, viewport })` enables delivery by default unless you set `sync: false`. For single-user loopback sync, leave `E2E_FLOW_PROJECT` and Team/signing/hosted settings unset, set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173`, and use the same `E2E_FLOW_UPLOAD_TOKEN` as the local server. If your tests live in another directory, set both values in that directory's environment or its own private, untracked `.env.local`. Don't include a path, query, credentials, or fragment in the URL. For manual or CI team sync, use [project-scoped signing keys](docs/team.md#register-a-runner) and the private HTTPS origin instead.
 
-Set `sync: false` to save bundles under `.e2e-flow/bundles/` without uploading. The pilot sets `sync` from `PILOT_SYNC`.
+Set `sync: false` with `team` or an explicit `project` to save bundles under `.e2e-flow/bundles/` without uploading. The pilot sets `sync` from `PILOT_SYNC`.
 
 ### Add optional action images
 
@@ -185,16 +202,16 @@ Extract a trusted export into a **new empty directory** outside your checkout an
 
 ## Build the public walkthrough
 
-The repository's `vercel.json` configures the existing production project to serve a static Next.js export. No additional Vercel project, visitor accounts, or paid upgrade is required. To build the same walkthrough locally, run these commands from the repository root:
+The repository's `vercel.json` configures the public site ([https://e2e-flow.vercel.app/](https://e2e-flow.vercel.app/)) to serve a static Next.js export of the reviewed synthetic **Kestrel** 108-screen guest map (`kestrel-248` compared against approved baseline `kestrel-247`; 2 runs and 118 PNGs). No additional Vercel project, visitor accounts, or paid upgrade is required. To build the same static guest site locally, run these commands from the **dashboard repository root** with Node.js `24.8.0` or later in the `24.x` line:
 
 ```sh
 npm ci
 npm run build:demo
 ```
 
-Publish only `demo/out/` after a successful build. It contains the reviewed synthetic Paper Shop history and images. The walkthrough never connects to the private backend. Don't include credentials, private screenshots, or real run bundles. To work with your own data, choose **Run locally** in the walkthrough.
+`npm run build:demo` verifies the Kestrel fixture (`demo/verify-fixture.mjs`), strips project secrets and service settings from the build environment, checks that no server markers or unexpected files enter the output, and writes the static export to `demo/out/`. Publish only `demo/out/` after a successful build. It contains only the reviewed synthetic Kestrel history and images, with no sign-in, API, uploads, live Board, Factory sync, or private team data. Don't include credentials, private screenshots, or real run bundles. To work with your own data, follow **Run locally & source** or **Team setup guide** on the landing page (or [Run locally](#run-locally) / [docs/team.md](docs/team.md)).
 
-**Never deploy the full app to a public domain.** `npm run build` builds the full dashboard and API, not the walkthrough. Don't route public requests to a private server or roll a public domain back to a private build. Before opening access, verify that every public domain serves only the sample and that prior team deployments remain protected.
+**Never deploy the full app to a public domain.** `npm run build` builds the full dashboard and API, not the static guest site. Don't route public requests to a private server or roll a public domain back to a private build. Before opening access, verify that every public domain serves only the sample and that prior team deployments remain protected.
 
 ## Host privately on Vercel
 

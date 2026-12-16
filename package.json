@@ -13,6 +13,7 @@
     "build:demo": "node demo/build.mjs",
     "start": "node server/start.mjs",
     "review": "node extension/review.ts",
+    "connect": "node extension/connect.ts",
     "typecheck": "next typegen && tsc --noEmit",
     "test:sync": "tsx --test server/sync.test.ts server/initial-history.test.ts tests/schema.test.ts",
     "test:extension": "tsx --test extension/*.test.ts",

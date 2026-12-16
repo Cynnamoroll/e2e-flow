@@ -1,4 +1,4 @@
-export { flowReporter, type ReporterOptions } from './reporter.ts'
+export { flowReporter, type ReporterOptions, type GuidedTeamOptions } from './reporter.ts'
 export { importReport } from './import.ts'
 export { checkpoint, observeMotion } from './checkpoint.ts'
 export { observeWeb } from './observations.ts'

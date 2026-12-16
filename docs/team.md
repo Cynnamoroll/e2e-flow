@@ -81,13 +81,15 @@ The private file must be a regular file owned by the runner, mode `0400` or `060
 
 ## Connect an existing suite
 
+For a guided private Team setup in a separate ESM npm suite (using `npm run connect` from the dashboard checkout, server-side `team:admin -- runner` registration of only the copied `public.spki`, and `flowReporter({ team, browser, viewport })` with `0.1.0-rc.3.source.1`), follow [Connect a suite to a private Team project](adoption.md#connect-a-suite-to-a-private-team-project). The rest of this section covers saved-report first look, manual `project` + environment variables, and CI setups.
+
 For a first look, run `npm run review -- /absolute/path/to/.e2e/report.json` from your own built dashboard directory. Keep the report's `results/` directory beside it. You don't need a runner key, a test project change, or a team server. The printed loopback link opens a temporary review of that saved run.
 
 If a failed `test.step` has no error or screenshot of its own, the review can open directly on the nested assertion. **Failed steps** retains the parent and retries. Select **Step details** for the runner error and any attempt observations.
 
-For ongoing use, install the reporter in the **test project**, not the server checkout. Use an ESM project with `e2e@0.26.1` and `@e2e-dev/web@0.17.2` as peers. Upgrade the team server before switching reporters. Older servers may reject the new optional fields.
+For ongoing manual or CI use, install the reporter in the **test project**, not the server checkout. Use an ESM project with `e2e@0.26.1` and `@e2e-dev/web@0.17.2` as peers. Upgrade the team server before switching reporters. Older servers may reject the new optional fields.
 
-**Delivered `0.1.0-rc.3` release archive:** Extract the delivered reporter ZIP into `vendor/` under the test project root. The delivered release tarball `e2e-flow-reporter-0.1.0-rc.3.tgz` has SHA-256 `95b3ec392b5bccba2cd9cc0724f7c2ad554735130761c6fe95a7d8d7843ffdf3`. Check that digest against your trusted release record, then verify the `0.1.0-rc.3` sidecar and install:
+**Delivered `0.1.0-rc.3` release archive (local and manual/CI modes only):** Extract the delivered reporter ZIP into `vendor/` under the test project root. The delivered release tarball `e2e-flow-reporter-0.1.0-rc.3.tgz` has SHA-256 `95b3ec392b5bccba2cd9cc0724f7c2ad554735130761c6fe95a7d8d7843ffdf3`. It does not support guided `team:` mode. Check that digest against your trusted release record, then verify the `0.1.0-rc.3` sidecar and install:
 
 ```sh
 (cd vendor && sha256sum -c e2e-flow-reporter-0.1.0-rc.3.tgz.sha256) &&
@@ -95,11 +97,11 @@ npm install --save-dev ./vendor/e2e-flow-reporter-0.1.0-rc.3.tgz &&
 npm ls e2e @e2e-dev/web e2e-flow-reporter
 ```
 
-**Source build from the current checkout:** Running `npm run pack:reporter -- /absolute/output/directory` from this checkout produces `e2e-flow-reporter-0.1.0-rc.3.source.0.tgz` and `e2e-flow-reporter-0.1.0-rc.3.source.0.tgz.sha256` (manifest version `0.1.0-rc.3.source.0`). This checkout cannot regenerate or substitute for the delivered `0.1.0-rc.3` tarball or match its SHA-256 digest because the compiled schema now accepts slash IDs. To install a source-packed tarball instead, copy both `0.1.0-rc.3.source.0` files into `vendor/`, check the digest printed by `pack:reporter`, then verify that build's sidecar and install:
+**Source build from the current checkout:** Running `npm run pack:reporter -- "/absolute/path/to/web-project/vendor"` from this checkout produces `e2e-flow-reporter-0.1.0-rc.3.source.1.tgz` and `e2e-flow-reporter-0.1.0-rc.3.source.1.tgz.sha256` (manifest version `0.1.0-rc.3.source.1`). This checkout cannot regenerate or substitute for the delivered `0.1.0-rc.3` tarball or match its SHA-256 digest because the compiled package includes slash-ID validation and guided Team delivery support. Check the digest printed by `pack:reporter` against the `.sha256` sidecar, then verify that build's sidecar and install from the **test project root**:
 
 ```sh
-(cd vendor && sha256sum -c e2e-flow-reporter-0.1.0-rc.3.source.0.tgz.sha256) &&
-npm install --save-dev ./vendor/e2e-flow-reporter-0.1.0-rc.3.source.0.tgz &&
+(cd vendor && sha256sum -c e2e-flow-reporter-0.1.0-rc.3.source.1.tgz.sha256) &&
+npm install --save-dev ./vendor/e2e-flow-reporter-0.1.0-rc.3.source.1.tgz &&
 npm ls e2e @e2e-dev/web e2e-flow-reporter
 ```
 
@@ -108,7 +110,8 @@ Check for a single shared runner and adapter. Keep the verified tarball at the s
 In `e2e.config.ts`, import `flowReporter` from `e2e-flow-reporter`. Keep your test definitions, target, retries, and other reporters. Choose **one** entry:
 
 - **Local only:** append `flowReporter()` to `reporters`. If you used the default console output, set `reporters: ['list', flowReporter()]`. Run your usual command, then follow the printed `npm run review -- --bundle …` command from the dashboard directory. This shorthand never uploads, even if team settings exist.
-- **Signed team delivery:** append the following entry. Replace `alpha`, `chromium`, and the viewport with your project slug and the actual environment.
+- **Guided team delivery (`0.1.0-rc.3.source.1`):** paste the `flowReporter({ team, browser, viewport })` snippet printed by `npm run connect` ([details](adoption.md#connect-a-suite-to-a-private-team-project)).
+- **Manual/CI signed team delivery:** append the following entry. Replace `alpha`, `chromium`, and the viewport with your project slug and the actual environment.
 
 ```ts
 flowReporter({
