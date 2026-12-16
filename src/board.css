@@ -18,15 +18,15 @@
 .flow-board .action.primary { border-color: var(--accent) }
 .flow-board [role=status]:not(:empty), .flow-error { margin-bottom: 14px; color: var(--accent) }
 .flow-board .flow-error { color: var(--danger) }
-.flow-lanes, .flow-assignment, .flow-pair { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.flow-lanes, .flow-assignment, .flow-pair { display: grid; gap: 16px }
 .flow-lanes h3, .flow-board article a, .flow-board footer { display: flex; gap: 7px; align-items: center }
 .flow-lanes h3 { font-size: 14px; padding-block: 12px; font-weight: 600; border-top: 1px solid var(--line) }
 .flow-lanes h3 span { color: var(--muted); font: 12px var(--mono); margin-left: auto }
 .flow-lanes i { border-radius: 50%; width: 8px; height: 8px; background: var(--muted) }
-.flow-lanes section[aria-label="In progress"] i { background: var(--accent) }
-.flow-lanes section[aria-label="In review"] i { background: var(--warning) }
-.flow-lanes section[aria-label="Blocked"] i { background: var(--danger) }
-.flow-lanes section[aria-label="Done"] i { background: var(--success) }
+.flow-lanes :is([aria-label="In progress"], [data-state="In progress"]) i { background: var(--accent) }
+.flow-lanes :is([aria-label="In review"], [data-state="In review"]) i { background: var(--warning) }
+.flow-lanes :is([aria-label="Blocked"], [data-state="Blocked"]) i { background: var(--danger) }
+.flow-lanes :is([aria-label="Done"], [data-state="Done"]) i { background: var(--success) }
 .flow-board article, .flow-create, .flow-empty {
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   margin-bottom: 12px; padding: 15px;
@@ -66,14 +66,101 @@
 .flow-create .flow-error { color: var(--danger); margin: 0 }
 .flow-assignment { grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)) }
 .flow-pair { grid-template-columns: 104px 1fr }
-@media (max-width: 1020px) { .flow-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
-@media (max-width: 600px) {
-  .flow-lanes, .flow-pair { grid-template-columns: minmax(0, 1fr); gap: 8px }
+.team-board .flow-pair { grid-template-columns: 104px minmax(0, 1fr) }
+.team-board .flow-type a { margin: 0 0 0 auto; font: 12px var(--mono) }
+.team-board article { scroll-margin-bottom: calc(16px + var(--bottom-nav, 0px)) }
+.team-board .team-history { display: grid; gap: 10px; margin-top: 14px; font-size: 13px }
+.team-history summary { color: var(--accent); cursor: pointer; padding-block: 5px }
+.team-history .team-recurred { color: var(--danger) }
+.team-history .team-pass { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px }
+.team-board article .team-evidence {
+  display: grid; width: 100%; gap: 3px; margin-block: 3px; padding: 10px;
+  background: var(--bg); border-radius: 7px;
+}
+.team-board .team-evidence strong { display: flex; align-items: center; justify-content: space-between }
+.team-board .team-evidence :is(span, code) { color: var(--muted); font-size: 12px; font-weight: 400 }
+.team-board .team-evidence code { font-family: var(--mono) }
+.flow-card-link {
+  display: flex; gap: 14px; align-items: center; justify-content: space-between; min-height: 72px;
+  padding: 12px 4px; color: var(--ink); text-decoration: none; font-size: 16px;
+}
+.flow-card-link strong { display: block; font-weight: 580; line-height: 1.35 }
+.flow-card-link small { display: block; color: var(--muted); margin-top: 4px; font-size: 14px }
+.flow-card-link svg { color: var(--muted) }
+.flow-card-link:hover { color: var(--accent) }
+@media (min-width: 761px) {
+  .content:has(.flow-board) { max-width: none; padding: 0 }
+  .content:has(.flow-board) .shell-back { margin: 16px 32px 0 }
+  .flow-board { padding: 0; --board-edge: clamp(22px, 2.25vw, 36px) }
+  .flow-board .flow-head { padding: 22px var(--board-edge); margin: 0 }
+  .flow-head h1 { font-size: 26px; letter-spacing: -.8px }
+  .flow-source { font-size: 14px }
+  .flow-sync-note { margin: -10px var(--board-edge) 18px }
+  .flow-board :is(.action, footer .action) { min-height: 40px; padding-inline: 16px; font-size: 14px; border-radius: 9px }
+  .flow-board > :is(.flow-error, [role=status]:not(:empty), .flow-empty) { margin-inline: var(--board-edge) }
+  .flow-board > .flow-empty { padding: 54px; font-size: 16px }
+  .flow-create { margin: 0 var(--board-edge) 24px; max-width: 780px; padding: 24px; border-color: var(--line) }
+  .flow-create :is(label, p) { font-size: 14px }
+  .flow-create :is(input, select, textarea) { font-size: 15px; padding: 10px 12px }
+  .flow-create h2, .flow-create h3 { font-size: 22px; letter-spacing: -.5px; margin: 0 }
+  .flow-lanes {
+    grid-template-columns: var(--workspace-rail) minmax(0, 1fr); gap: 0; align-items: start;
+    min-height: calc(100dvh - var(--top-nav) - 90px); border-top: 1px solid var(--line);
+    background: linear-gradient(to right, var(--workspace-panel) var(--workspace-rail), var(--bg) var(--workspace-rail));
+  }
+  .flow-lanes > nav {
+    min-width: 0; position: sticky; top: 0; max-height: 100dvh; overflow: auto; scrollbar-width: thin;
+    padding: 12px 16px 32px; border-right: 1px solid var(--line);
+  }
+  .flow-lanes h3 { font-size: 15px; margin: 0; padding: 14px 12px; border: 0 }
+  .flow-lanes nav section + section { border-top: 1px solid var(--line); margin-top: 14px }
+  .flow-card-link { padding-inline: 12px; margin-block: 3px; border-radius: 10px }
+  .flow-card-link:hover { background: var(--raised) }
+  .flow-card-link[aria-current] { background: var(--soft); box-shadow: inset 3px 0 var(--accent) }
+  .flow-card-link[aria-current] :is(small, svg) { color: #d3c8ef }
+  .flow-selected { width: 100%; max-width: 980px; padding: 36px var(--workspace-gutter) 64px }
+  .flow-selected > h3 { padding: 0; color: var(--muted); font-weight: 500 }
+  .flow-selected article, .flow-selected article[aria-current] {
+    background: transparent; border: 0; box-shadow: none; padding: 0; margin: 16px 0 0;
+  }
+  .flow-selected article h4 { font-size: clamp(26px, 2.4vw, 36px); font-weight: 660; letter-spacing: -.85px; line-height: 1.25; margin-block: 12px 18px }
+  .flow-selected article :is(a, p), .flow-selected article footer, .flow-selected .flow-type { font-size: 15px }
+  .flow-selected .flow-type :is(code, a) { margin: 0; font-size: 13px; color: var(--muted); white-space: normal }
+  .flow-selected article footer { margin-block: 14px 24px; padding: 14px 0; border-block: 1px solid var(--line) }
+  .flow-selected article .team-history { gap: 16px; margin: 24px 0; font-size: 16px }
+  .flow-selected article .team-evidence { padding: 16px 20px; gap: 6px; margin: 0; background: var(--panel); border-radius: 10px }
+  .flow-selected article .team-evidence:hover { background: var(--raised); text-decoration: none }
+  .flow-selected .team-evidence :is(span, code) { font-size: 14px }
+  .flow-selected .team-history summary { padding-block: 10px; font-size: 15px }
+  .flow-selected .team-history details .team-evidence { margin-top: 10px }
+  .flow-selected .team-history .team-pass { padding-top: 18px; gap: 12px }
+  .flow-selected .team-pass > button { justify-self: start }
+}
+@media (max-width: 760px) {
+  .flow-lanes, .flow-pair, .team-board .flow-pair { grid-template-columns: minmax(0, 1fr); gap: 8px }
   .flow-board .action, .flow-board footer .action, .flow-board article a, .flow-board :is(input:not([type=checkbox]), select) {
     min-height: 44px;
   }
   .flow-board article a { margin-top: 0 }
-  .flow-head .row { width: 100% }
+  .flow-head { gap: 12px }
+  .flow-head > div:first-child + .row { width: 100% }
+  .flow-head .phone-back { margin-bottom: 0 }
   .flow-head .action { flex: 1 }
-  .flow-board .flow-opt-in label { min-height: 40px }
+  .flow-board .flow-opt-in label { min-height: 44px; align-items: center }
+  .flow-board .flow-opt-in input { height: 20px; width: 20px }
+  .flow-board :is(.action, label, footer, .flow-source, .flow-create p, article p) { font-size: 14px }
+  .flow-board :is(input, select, textarea) { font-size: 16px }
+  .flow-board .flow-create { grid-template-columns: minmax(0, 1fr); padding: 14px }
+  .flow-board .flow-create > .row .action { flex: 1 0 auto }
+  .flow-create h2, .flow-create h3 { margin-block: 0; font-size: 20px; line-height: 1.3 }
+  .flow-lanes h3 { padding-block: 12px; font-size: 16px; margin: 0 }
+  .flow-card-link + .flow-card-link { border-top: 1px solid var(--line) }
+  .flow-board article[aria-current] { border-color: var(--line); box-shadow: none }
+  .flow-board article h4 { font-size: 20px; letter-spacing: -.5px; margin-top: 4px }
+  .flow-type code { white-space: normal }
+  .team-board .team-history { grid-template-columns: minmax(0, 1fr); font-size: 15px }
+  .team-board .team-pass { grid-template-columns: minmax(0, 1fr) }
+  .team-history summary { min-height: 44px; padding-block: 11px }
+  .team-board article .team-evidence { font-size: 15px; padding: 12px; gap: 6px }
+  .team-board .team-evidence :is(span, code) { font-size: 13px }
 }

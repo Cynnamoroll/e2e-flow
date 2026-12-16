@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!vendor/
+vendor/*
+!vendor/e2e-flow-reporter-0.1.0-rc.3.tgz
+!check.mjs
+!e2e.config.ts
+!receipt.e2e.ts
+!index.html

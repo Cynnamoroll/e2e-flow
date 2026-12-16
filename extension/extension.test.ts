@@ -145,7 +145,9 @@ test('failed screenshot matchers use only the actual attachment and preserve nat
   assert.equal(missing.screenshot, undefined)
   assert.equal(actual.screenshot, hash)
   assert.equal(actual.screenshotSource, 'actual')
-  assert.deepEqual(actual.native, { index: 5, parent: 3, kind: 'assertion', api: 'expect.toHaveScreenshot' })
+  assert.deepEqual(actual.native, {
+    index: 5, parent: 3, kind: 'assertion', api: 'expect.toHaveScreenshot', contextHash: digest('[null,null]'),
+  })
 })
 
 test('observations require consent and exact run and attempt IDs, never a serial session', async t => {

@@ -55,15 +55,21 @@ test('Factory consent, card links and background Board refresh preserve active e
   await button('Edit Follow-up').waitFor()
   assert.equal((await cards()).find(card => card.title === 'Follow-up')?.factory?.state, 'pending')
 
+  const review = page.getByRole('link', { name: /Review cart/ })
+  await review.click()
+  await page.waitForURL(`${origin}/#board?card=${id}`)
+  await button('Edit Review cart').waitFor()
+  assert.equal(await review.getAttribute('aria-current'), 'true')
   await button('Edit Review cart').click()
-  await page.getByLabel('Status').selectOption('Blocked')
+  const status = page.getByRole('combobox', { name: 'Status' })
+  await status.selectOption('Blocked')
   const synced = await mutate({
     action: 'ack', id, revision: claimed.revision, workstreamId,
     taskId: 'TASK-41', title: 'Review cart', status: 'In review', assignee: 'sam',
   })
   await poll()
   await page.getByText(/Your draft was kept/).waitFor()
-  assert.equal(await page.getByLabel('Status').inputValue(), 'Blocked')
+  assert.equal(await status.inputValue(), 'Blocked')
   assert.equal(await page.getByLabel('Assignee').inputValue(), 'alex')
   assert(await button('Save').isDisabled())
   await button('Cancel').click()

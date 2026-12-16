@@ -1,0 +1,48 @@
+.entry {
+  min-height: calc(100dvh - var(--bottom-nav)); display: grid; place-items: center; padding: 24px 16px;
+  background: radial-gradient(#292a34 .85px, transparent 1.1px) 0 0 / 20px 20px var(--bg);
+}
+.panel {
+  display: grid; gap: 16px; width: min(100%, 408px); min-width: 0; padding: clamp(22px, 5vw, 32px);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 16px 52px #0003; overflow-wrap: anywhere;
+}
+.panel h1 { font-size: 24px; line-height: 1.25; letter-spacing: -.6px; margin-top: 8px; font-weight: 640 }
+.panel form, .panel label, .projects, .logout { display: grid; gap: 16px; min-width: 0 }
+.panel label { gap: 6px; font-weight: 520 }
+.panel input {
+  min-width: 0; width: 100%; padding: 10px 12px; border-radius: 7px; border: 1px solid var(--outline);
+  background: var(--bg); font-size: 16px;
+}
+.panel button { min-height: 44px; font-size: 14px }
+.panel p, .projects span { color: var(--muted) }
+.panel [role=alert], .logout [role=alert] { color: var(--danger) }
+.projects { gap: 8px }
+.projects a {
+  display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 10px 12px;
+  border-radius: 8px; color: var(--ink); background: var(--raised); text-decoration: none;
+}
+.projects a:hover { color: var(--accent); background: var(--hover) }
+.projects span { margin-left: auto; text-transform: capitalize; font-size: 13px }
+@media (min-width: 761px) {
+  .entry { grid-template-columns: minmax(0, 1fr); background: var(--bg) }
+  .panel { width: min(100%, 480px); padding: 38px; background: var(--workspace-panel, var(--panel)); font-size: 15px; gap: 20px; box-shadow: none }
+  .panel h1 { font-size: 30px; font-weight: 670; letter-spacing: -.9px }
+  .panel button { min-height: 46px; font-size: 15px }
+  .projects { gap: 0 }
+  .projects a { min-height: 62px; background: transparent; padding-inline: 4px; border-radius: 0; border-top: 1px solid var(--line) }
+  .projects strong { font-size: 16px; font-weight: 580 }
+  .projects span { flex-shrink: 0; font-size: 14px }
+}
+@media (max-width: 760px) {
+  .entry {
+    grid-template-columns: minmax(0, 1fr); padding: max(24px, env(safe-area-inset-top))
+      max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .panel { padding: clamp(16px, 5vw, 24px); font-size: 15px }
+  .panel button, .panel input, .logout button { min-height: 46px; font-size: 15px }
+  .panel input { font-size: 16px }
+  .projects a { min-width: 0; padding: 12px; gap: 8px }
+  .projects strong { min-width: 0 }
+  .projects span { flex-shrink: 0 }
+}

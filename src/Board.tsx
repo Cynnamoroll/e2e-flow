@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ArrowRight, ArrowUpRight, Bug, CircleCheck, Plus, RefreshCw, UserRound } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowRight, ArrowUpRight, Bug, ChevronRight, CircleCheck, Plus, RefreshCw, UserRound } from 'lucide-react'
 import { channel, handle, states, type BoardData, type Card, type Issue } from '../shared/board'
+import { PhoneBack, usePhone } from './Phone'
 
 async function request<T>(body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/board', body ? {
@@ -40,6 +41,57 @@ function selectedCard() {
   return new URLSearchParams(location.hash.split('?')[1]).get('card')
 }
 
+export function cardLink(id: string) {
+  return `#board?card=${encodeURIComponent(id)}`
+}
+
+export function BoardLanes<T extends Card>({ cards, selected, children }: {
+  cards: T[]; selected: string | null; children: (card: T) => ReactNode
+}) {
+  const phone = usePhone()
+  // Polling can prepend cards. Keep the initial selection until the user picks a different record.
+  const [initial, setInitial] = useState(cards[0]?.id)
+  const current = cards.find(card => card.id === (selected || initial)) ?? (!selected ? cards[0] : undefined)
+  const list = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!selected && current) setInitial(current.id)
+  }, [selected, current?.id])
+  useEffect(() => {
+    const link = list.current?.querySelector<HTMLAnchorElement>('[aria-current]')
+    if (!link || !list.current) return
+    const rect = link.getBoundingClientRect()
+    const bounds = list.current.getBoundingClientRect()
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) list.current.scrollTop += rect.top - bounds.top - 12
+  }, [current?.id, current?.status, phone])
+
+  if (!cards.length && !selected) return <p className="flow-empty">No cards yet.</p>
+  return <div className="flow-lanes">
+    {(!phone || !selected) && <nav ref={list} aria-label="Cards by status">
+      {states.map(state => {
+        const lane = cards.filter(card => card.status === state)
+        if (!lane.length) return null
+        return <section key={state} data-state={state} aria-label={phone ? state : undefined}>
+          <h3><i/>{state}<span>{lane.length}</span></h3>
+          {lane.map(card => {
+            const active = !phone && card === current
+            return <a className="flow-card-link" key={card.id} href={cardLink(card.id)} aria-current={active || undefined}>
+              <span>
+                <strong>{card.title}</strong>
+                <small>{card.kind} #{card.id.slice(0, 8)}{!active && ` · ${card.assignee ? `@${card.assignee}` : 'Unassigned'}`}</small>
+              </span>
+              <ChevronRight size={18}/>
+            </a>
+          })}
+        </section>
+      })}
+    </nav>}
+    {current && (!phone || selected) && <section className="flow-selected" aria-label={current.status}>
+      <h3><i/>{current.status}</h3>
+      {children(current)}
+    </section>}
+  </div>
+}
+
 function EvidenceLink({ href }: { href: string }) {
   const url = new URL(href, location.origin)
   if (url.origin === location.origin && url.pathname === '/' && /^#(map|issues|runs)(\?|$)/.test(url.hash)) {
@@ -48,24 +100,42 @@ function EvidenceLink({ href }: { href: string }) {
   return <a href={href} rel="noreferrer" target="_blank">Open link <ArrowUpRight size={14}/></a>
 }
 
-function Assignment({ members, card }: { members: string[]; card?: Card }) {
+export function Assignment({ members, card, requirePass = false, membersOnly = false }: {
+  members: string[]; card?: Card; requirePass?: boolean; membersOnly?: boolean
+}) {
   return <div className="flow-assignment">
     <label>Assignee
-      {members.length ? <select name="assignee" defaultValue={card?.assignee || ''}>
+      {members.length || membersOnly ? <select name="assignee" defaultValue={card?.assignee || ''}>
         <option value="">Unassigned</option>
+        {membersOnly && card?.assignee && !members.includes(card.assignee) &&
+          <option value={card.assignee} disabled>@{card.assignee} (no longer a member)</option>}
         {members.map(member => <option key={member} value={member}>@{member}</option>)}
       </select> : <input name="assignee" placeholder="Unassigned" pattern={handle.source}
         title="Team handle without @" maxLength={39} defaultValue={card?.assignee} />}
     </label>
     <label>Status
       <select name="status" defaultValue={card?.status}>
-        {states.map(state => <option key={state}>{state}</option>)}
+        {states.map(state => <option key={state} disabled={requirePass && state === 'Done' && card?.status !== 'Done'}>{state}</option>)}
       </select>
     </label>
   </div>
 }
 
+export function CardFields({ draft, placeholder }: { draft?: Issue | null; placeholder: string }) {
+  return <>
+    <div className="flow-pair">
+      <label>Type<select name="kind" defaultValue={draft ? 'Bug' : 'Task'}>
+        <option>Task</option><option>Bug</option>
+      </select></label>
+      <label>Title<input name="title" required maxLength={160} defaultValue={draft?.title} /></label>
+    </div>
+    <label>Description<textarea name="description" maxLength={3000} rows={3} defaultValue={draft?.description} /></label>
+    <label>Issue or run link<input name="url" maxLength={2048} placeholder={placeholder} defaultValue={draft?.url} /></label>
+  </>
+}
+
 export default function Board({ issue, returnTo }: { issue?: Issue; returnTo?: string }) {
+  const phone = usePhone()
   const [data, setData] = useState<BoardData>()
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -74,6 +144,7 @@ export default function Board({ issue, returnTo }: { issue?: Issue; returnTo?: s
   const [notice, setNotice] = useState('')
   const [offline, setOffline] = useState('')
   const [selected, setSelected] = useState(selectedCard)
+  const priorSelection = useRef(selected)
   const target = useRef<HTMLElement>(null)
   const editor = useRef<HTMLFormElement>(null)
   const reading = useRef<AbortController | null>(null)
@@ -124,9 +195,13 @@ export default function Board({ issue, returnTo }: { issue?: Issue; returnTo?: s
   useEffect(() => {
     if (!found) return
     target.current?.focus({ preventScroll: true })
-    target.current?.scrollIntoView({ block: 'center' })
-  }, [found, selected])
-  useEffect(() => { if (editing) editor.current?.focus() }, [editing])
+    if (!phone) target.current?.scrollIntoView({ block: 'center' })
+  }, [found, selected, phone])
+  useEffect(() => {
+    if (phone && selected !== priorSelection.current) setEditing(undefined)
+    else if (editing) editor.current?.focus()
+    priorSelection.current = selected
+  }, [editing, phone, selected])
   useEffect(() => { if (issue) setDraft(issue) }, [issue])
 
   function cancelDraft() {
@@ -154,6 +229,7 @@ export default function Board({ issue, returnTo }: { issue?: Issue; returnTo?: s
       setEditing(undefined)
       setOffline('')
       setNotice(`Saved ${card.kind.toLowerCase()} #${card.id} · ${card.status}`)
+      if (!original && (phone || selected || data.cards.length)) location.hash = cardLink(card.id)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -164,34 +240,29 @@ export default function Board({ issue, returnTo }: { issue?: Issue; returnTo?: s
 
   return <section className="flow-board" aria-label="Team board">
     <div className="section flow-head">
-      <div>
+      {phone && selected ? <PhoneBack href="#board">Back to board</PhoneBack> : <div>
         <h1>Team board</h1>
         <p className="flow-source">{data && <span>{data.source === 'Local' ? 'Local only' : 'Vercel Board'}</span>}<code>{channel}</code></p>
-      </div>
+      </div>}
       <div className="row">
         <button className="action" disabled={busy} onClick={() => refresh()}><RefreshCw size={15} /> Refresh</button>
-        <button className="action primary" disabled={!data || busy || draft !== undefined || !!editing}
-          onClick={() => setDraft(null)}><Plus size={16} /> New card</button>
+        {(!phone || (!selected && draft === undefined)) && <button className="action primary"
+          disabled={!data || busy || draft !== undefined || !!editing}
+          onClick={() => setDraft(null)}><Plus size={16} /> New card</button>}
       </div>
     </div>
-    <p className="flow-sync-note">Refreshes every 15 seconds. Factory syncs opted-in cards only while the orchestrator is active.</p>
+    {(!phone || !!selected || draft !== undefined) && <p className="flow-sync-note">Refreshes every 15 seconds. Factory syncs opted-in cards only while the orchestrator is active.</p>}
     {offline && <p className="flow-error" role="alert">{offline} {data && 'Showing last known values.'}</p>}
     {data && selected && !found && <p className="flow-error">Linked card not found on this board.</p>}
     {error && <p className="flow-error" role="alert">{error}</p>}
     <p role="status">{busy ? (data ? 'Updating board…' : 'Loading board…') : notice}</p>
     {data && draft !== undefined && <form className="flow-create" key={JSON.stringify(draft)} onSubmit={e => save(e)}>
+      {phone && !draft && <h2>New card</h2>}
       {draft && <div className="flow-draft">
         <h2>Draft bug</h2>
         <p>This draft hasn’t been posted. Creating a card adds a separate bug.</p>
       </div>}
-      <div className="flow-pair">
-        <label>Type<select name="kind" defaultValue={draft ? 'Bug' : 'Task'}>
-          <option>Task</option><option>Bug</option>
-        </select></label>
-        <label>Title<input name="title" required maxLength={160} defaultValue={draft?.title} /></label>
-      </div>
-      <label>Description<textarea name="description" maxLength={3000} rows={3} defaultValue={draft?.description} /></label>
-      <label>Issue or run link<input name="url" maxLength={2048} placeholder="https://… or /#runs?run=…" defaultValue={draft?.url} /></label>
+      <CardFields draft={draft} placeholder="https://… or /#runs?run=…"/>
       <Assignment members={data.members} />
       <FactoryOptIn />
       <p>For bugs, add a link or description. Keep private evidence, credentials and signed URLs out of Board.</p>
@@ -210,30 +281,27 @@ export default function Board({ issue, returnTo }: { issue?: Issue; returnTo?: s
         <button className="action" type="button" disabled={busy} onClick={() => setEditing(undefined)}>Cancel</button>
       </div>
     </form>}
-    {data && <div className="flow-lanes">
-      {states.map(state => {
-        const cards = data.cards.filter(card => card.status === state)
-        return <section key={state} aria-label={state}>
-          <h3><i />{state} <span>{cards.length}</span></h3>
-          {!cards.length && <p className="flow-empty">No cards</p>}
-          {cards.map(card => <article key={card.id} ref={selected === card.id ? target : undefined}
-            tabIndex={-1} aria-current={selected === card.id ? 'true' : undefined}>
-            <div className="flow-type" data-kind={card.kind}>
-              {card.kind === 'Bug' ? <Bug size={15}/> : <CircleCheck size={15}/>}
-              {card.kind} <code title={card.id}>#{card.id}</code>
-            </div>
-            <h4>{card.title}</h4>
-            {card.description && <p>{card.description}</p>}
-            {card.url && <EvidenceLink href={card.url}/>}
-            <FactoryStatus card={card} />
-            <footer>
-              <span><UserRound size={14}/>{card.assignee ? `@${card.assignee}` : 'Unassigned'}</span>
-              <button className="action" disabled={busy || !!editing || draft !== undefined} aria-label={`Edit ${card.title}`}
-                onClick={() => setEditing(card)}>Edit</button>
-            </footer>
-          </article>)}
-        </section>
-      })}
-    </div>}
+    {data && (!phone || draft === undefined) && <BoardLanes cards={data.cards} selected={selected}>
+      {card => {
+        const assignment = <footer>
+          <span><UserRound size={14}/>{card.assignee ? `@${card.assignee}` : 'Unassigned'}</span>
+          <button className="action" disabled={busy || !!editing || draft !== undefined} aria-label={`Edit ${card.title}`}
+            onClick={() => setEditing(card)}>Edit</button>
+        </footer>
+        return <article key={card.id} ref={selected === card.id ? target : undefined}
+          tabIndex={-1} aria-current={selected === card.id ? 'true' : undefined}>
+          <div className="flow-type" data-kind={card.kind}>
+            {card.kind === 'Bug' ? <Bug size={15}/> : <CircleCheck size={15}/>}
+            {card.kind} <code title={card.id}>#{card.id}</code>
+          </div>
+          <h4>{card.title}</h4>
+          {!phone && assignment}
+          {card.description && <p>{card.description}</p>}
+          {card.url && <EvidenceLink href={card.url}/>}
+          <FactoryStatus card={card} />
+          {phone && assignment}
+        </article>
+      }}
+    </BoardLanes>}
   </section>
 }

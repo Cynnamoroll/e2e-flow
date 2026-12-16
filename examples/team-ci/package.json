@@ -1,0 +1,12 @@
+{
+  "name": "paper-receipts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:web": "e2e run"
+  },
+  "devDependencies": {
+    "e2e": "0.26.1",
+    "@e2e-dev/web": "0.17.2"
+  }
+}

@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react'
+
 type Timing = { duration: number; delay: number; easing: string; start: number }
 type Pair<T> = { label: string; before?: T; after?: T }
 
@@ -37,10 +39,15 @@ export function Motion({ pairs, compare }: { pairs: Pair<Timing>[]; compare: boo
   </div>
 }
 
+// CSS support is stable for this document, but unavailable during server rendering.
+const subscribe = () => () => {}
+
 function Value({ value }: { value?: string }) {
+  const swatch = useSyncExternalStore(subscribe,
+    () => value !== undefined && typeof CSS !== 'undefined' && CSS.supports('color', value), () => false)
   if (value === undefined) return <span className="muted">Not observed</span>
   return <div className="brandValue mono">
-    {typeof CSS !== 'undefined' && CSS.supports('color', value) && <i style={{ backgroundColor: value }}/>}
+    {swatch && <i style={{ backgroundColor: value }}/>}
     {value}
   </div>
 }

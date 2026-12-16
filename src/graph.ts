@@ -1,5 +1,6 @@
 import type { Run, Status } from '../shared/schema'
-import { failureIndices, isDistinctChange, review, type Entry } from './review'
+import { sameComparisonScope } from '../shared/scope.ts'
+import { failureIndices, isDistinctChange, review, type Entry } from './review.ts'
 
 export type Visit = {
   flow: string
@@ -7,7 +8,7 @@ export type Visit = {
   attempt: number
   index: number
   title: string
-  status: Status
+  status: Status | 'Expected failure'
   screenshot?: string
   screenId?: string
   action?: string
@@ -16,7 +17,7 @@ export type Visit = {
   href: string
 }
 
-export type GraphNode = { id: string; label: string; visits: Visit[]; runCount: number }
+export type GraphNode = { id: string; label: string; visits: Visit[]; runCount: number; area?: string }
 export type GraphEdge = {
   from: string
   to: string
@@ -54,22 +55,90 @@ export function scopeGraph(graph: Graph, run: Run, scope: FlowScope) {
     indices.push(index)
     if (isDistinctChange(entry, index, entries)) changed++
   })
-  return { nodes, edges, lanes, failures: failureIndices(graph.entries, indices), changed }
+  return { nodes, edges, lanes, issues: graph.issues.filter(matches), failures: failureIndices(graph.entries, indices), changed }
+}
+
+export function areaName(id: string) {
+  return id.replace(/[-_]+/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase())
+}
+
+export function nodeVisit(node: GraphNode, pinned?: Visit) {
+  return pinned ?? node.visits.find(v => v.screenshot && v.failure) ?? node.visits.find(v => v.failure)
+    ?? node.visits.find(v => v.screenshot) ?? node.visits[0]
+}
+
+export const mapStatuses = ['All', 'Failing paths', 'Changed'] as const
+export type MapStatus = typeof mapStatuses[number]
+
+// Visit indices, not screen IDs, preserve retries, returns and gaps in instrumentation.
+export function observedPaths(nodes: GraphNode[], edges: GraphEdge[]) {
+  const visits = nodes.flatMap(n => n.visits).sort((a, b) => a.index - b.index)
+  const previous = new Map(edges.flatMap(edge => edge.visits.map(v => [v.index, v.fromIndex] as const)))
+  const paths: Visit[][] = []
+  for (const visit of visits) {
+    const path = paths.at(-1)
+    if (path && previous.get(visit.index) === path.at(-1)!.index) path.push(visit)
+    else paths.push([visit])
+  }
+  return paths
+}
+
+function matchesQuery(needle: string, visit: Visit, node?: GraphNode) {
+  return [visit.title, visit.flow, visit.action, visit.failure, node?.id, node?.label, areaName(node?.area || '')]
+    .some(value => value?.toLowerCase().includes(needle))
+}
+
+export function visibleGraph(scoped: ReturnType<typeof scopeGraph>, entries: Entry[], area: string, status: MapStatus, query = '') {
+  const attempt = (i: number) => `${entries[i].flowIndex}:${entries[i].attemptIndex}`
+  const failing = new Set(scoped.failures.map(attempt))
+  const needle = query.trim().toLowerCase()
+  const excluded = new Map<number, string[]>()
+  function include(v: Visit, node?: GraphNode) {
+    const reasons: string[] = []
+    if (area && node?.area !== area) reasons.push('area')
+    if (needle && !matchesQuery(needle, v, node)) reasons.push('q')
+    if (status === 'Failing paths' && !failing.has(attempt(v.index)) ||
+        status === 'Changed' && !isDistinctChange(entries[v.index], v.index, entries)) reasons.push('status')
+    if (reasons.length) excluded.set(v.index, reasons)
+    return !reasons.length
+  }
+  const nodes = scoped.nodes.map(n => ({ ...n, visits: n.visits.filter(v => include(v, n)) })).filter(n => n.visits.length)
+  const visits = new Set(nodes.flatMap(n => n.visits.map(v => v.index)))
+  // Never join across a filtered visit, even if the same screen occurs again.
+  const edges = scoped.edges.map(edge => ({
+    ...edge, visits: edge.visits.filter(v => visits.has(v.index) && visits.has(v.fromIndex)),
+  })).filter(edge => edge.visits.length)
+  const lanes = scoped.lanes.map(lane => ({ ...lane, visits: lane.visits.filter(v => include(v)) }))
+    .filter(lane => lane.visits.length || !area && !needle && status === 'All')
+  const issues = scoped.issues.filter(v => include(v))
+  for (const v of [...lanes.flatMap(lane => lane.visits), ...issues]) visits.add(v.index)
+  return { nodes, edges, lanes, issues, visits, excluded }
+}
+
+export function searchMap(graph: ReturnType<typeof visibleGraph>, query: string) {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return []
+  const results: Visit[] = []
+  const matches = (v: Visit) => matchesQuery(needle, v)
+  for (const node of graph.nodes) {
+    const visits = node.visits.filter(v => matchesQuery(needle, v, node))
+    if (visits.length) results.push(nodeVisit({ ...node, visits }))
+  }
+  return results.concat(graph.issues.filter(matches), ...graph.lanes.map(lane => lane.visits.filter(matches)))
 }
 
 function edgeKey(from: string, to: string, action?: string) {
   return JSON.stringify([from, to, action])
 }
 
-export function edgeVisitIndex(edge: GraphEdge, destination: 'from' | 'to', selected?: number) {
-  const arrival = edge.visits.find(v => (destination === 'to' ? v.fromIndex : v.index) === selected)
-    ?? edge.visits[0]
+export function edgeVisitIndex(edge: GraphEdge | GraphEdge[], destination: 'from' | 'to', selected?: number,
+  active?: ReadonlySet<number>) {
+  const visits = Array.isArray(edge) ? edge.flatMap(action => action.visits) : edge.visits
+  const arrival = visits.find(v => (destination === 'to' ? v.index : v.fromIndex) === selected)
+    ?? visits.find(v => v.fromIndex === selected || v.index === selected)
+    ?? visits.find(v => active?.has(v.index) && active.has(v.fromIndex))
+    ?? visits[0]
   return destination === 'to' ? arrival.index : arrival.fromIndex
-}
-
-function compatible(a: Run, b: Run) {
-  return a.project === b.project && a.browser === b.browser &&
-    a.viewport?.width === b.viewport?.width && a.viewport?.height === b.viewport?.height
 }
 
 export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Graph {
@@ -99,11 +168,12 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
     }
     if (!attempt) return
     const { screenId, action } = entry.capture ?? {}
+    const status = entry.stepIndex === undefined ? attempt.status : attempt.steps[entry.stepIndex].status
     const visit: Visit = {
       flow: flow.name, flowId: flow.id, attempt: entry.attemptIndex! + 1, index,
       title: entry.title, screenshot: entry.screenshot, screenId, action,
-      status: entry.stepIndex === undefined ? attempt.status : attempt.steps[entry.stepIndex].status,
-      changes: entry.changes, failure: entry.failure,
+      status: entry.expectedPass && (entry.expectedError || status === 'failed') ? 'Expected failure' : status,
+      changes: entry.expectedPass ? [] : entry.changes, failure: entry.failure,
       href: `#runs?run=${encodeURIComponent(run.id)}&step=${index}`,
     }
     if (!tagged) {
@@ -134,10 +204,15 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
     previous = { id: screenId, index }
   })
 
+  for (const node of nodes.values()) {
+    if (node.id.includes('/')) node.area = node.id.split('/')[0]
+    else if (nodes.size > 12) node.area = node.visits[0].flow
+  }
+
   // Only selected-run topology is drawn. Repeated visits or retries count once per run.
   const counted = new Set<string>()
   for (const other of [run, ...runs]) {
-    if (counted.has(other.id) || !compatible(run, other)) continue
+    if (counted.has(other.id) || run.project !== other.project || !sameComparisonScope(run, other)) continue
     counted.add(other.id)
     const observed = new Set<GraphNode | GraphEdge>()
     for (const flow of other.flows) for (const attempt of flow.attempts) {

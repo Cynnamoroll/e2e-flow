@@ -1,3 +1,5 @@
+@import '../src/phone.css';
+
 html:root {
   --bg: #101114;
   --panel: #191a20;
@@ -12,7 +14,10 @@ html:root {
   --success: #78d9be;
   --danger: #ff9ba5;
   --warning: #f5c778;
-  --top-nav: 60px;
+  --top-nav: 72px;
+  --workspace-rail: clamp(260px, 22.5vw, 344px);
+  --workspace-gutter: clamp(24px, 4vw, 64px);
+  --workspace-panel: #15161b;
   --bottom-nav: 0px;
   scroll-padding-bottom: calc(12px + var(--bottom-nav));
 }
@@ -71,6 +76,60 @@ body { padding-bottom: var(--bottom-nav) }
 .shell-demo .shell-project { max-width: 16vw }
 .shell-map { padding: 0; max-width: none }
 .shell-map > .message { margin: 12px 16px }
+.shell-team { gap: 14px }
+.shell-team .shell-project { text-decoration: none; flex-shrink: 1 }
+.shell-team .shell-nav { margin-left: 0 }
+.team-account { display: flex; align-items: center; gap: 12px; white-space: nowrap; position: relative }
+.shell-nav + .team-account { margin-left: auto }
+.team-account > span { color: var(--muted); font-size: 13px; max-width: 14vw; text-overflow: ellipsis; overflow: hidden }
+.team-account [role=alert] {
+  position: absolute; top: 100%; right: 0; z-index: 12; padding: 10px; border-radius: 8px; background: var(--panel);
+}
+.team-setup {
+  max-width: 670px; margin: 0 auto; display: grid; gap: 12px; padding: clamp(16px, 4vw, 32px);
+  overflow-wrap: anywhere;
+}
+.team-setup h1 { font-size: 24px; line-height: 1.2; letter-spacing: -.5px }
+.team-setup h2 { margin-top: 8px; font-size: 17px }
+.team-setup pre { min-width: 0; margin: 0; padding: 14px; background: var(--bg); border-radius: 7px; white-space: pre-wrap }
+.team-setup code { font: 13px/1.55 var(--mono); color: var(--accent) }
+.shell-team + main .run-overview > *, .shell-team + main .run-overview select { min-width: 0; max-width: 100% }
+@media (min-width: 761px) {
+  .top.shell { background: #131418; border-color: #292a32 }
+  .top.shell .shell-nav { margin-inline: auto; gap: clamp(12px, 2.5vw, 40px); font-size: 15px }
+  .top.shell .shell-nav a { gap: 10px; font-weight: 510; border-width: 3px }
+  .top.shell .shell-nav a[aria-current] svg { color: var(--accent) }
+  .top.shell .shell-nav svg { width: 18px; height: 18px }
+  .top.shell .shell-brand { font-size: 20px; gap: 10px }
+  .top.shell .shell-tools, .top.shell .shell-nav + .team-account { margin-left: 0 }
+  .top.shell .shell-project { min-width: 68px; gap: 12px }
+  .top.shell .shell-separator { font-size: 0; border-left: 1px solid var(--line); height: 22px }
+  .shell-demo .sample-tools { margin-left: 0 }
+  .shell-brand + .shell-project { padding-left: 19px; border-left: 1px solid var(--line); min-height: 22px }
+}
+@media (min-width: 761px) and (max-width: 1200px) {
+  .top.shell .shell-nav { gap: 6px; font-size: 14px }
+  .top.shell .shell-nav a { gap: 5px; padding-inline: 5px }
+  .top.shell { padding-inline: 16px; gap: 12px }
+}
+@media (min-width: 761px) and (max-width: 960px) {
+  .top.shell:not(.shell-demo) .shell-brand span { display: none }
+  .top.shell .shell-tools a { font-size: 0; gap: 0 }
+  .top.shell .shell-nav a { padding-inline: 3px }
+  .shell-brand + .shell-project { padding-left: 8px }
+}
+@media (max-width: 1240px) {
+  .team-account > span { display: none }
+  .shell-team .shell-nav { gap: 6px }
+}
+@media (max-width: 980px) {
+  .shell-team .shell-brand span { display: none }
+  .shell-team .shell-nav a { padding-inline: 4px; gap: 5px }
+}
+@media (max-width: 480px) {
+  .shell-team { gap: 8px; padding-inline: 12px }
+  .team-account button { padding-inline: 7px }
+}
 @media (max-width: 1100px) {
   .sample-tools { gap: 14px }
   .sample-label { flex-direction: column; gap: 2px; align-items: flex-start; font-size: 12px }
@@ -122,4 +181,41 @@ body { padding-bottom: var(--bottom-nav) }
   .shell-nav a { gap: 4px; padding-inline: 4px }
   .shell-demo .shell-brand { font-size: 15px; gap: 4px }
   .sample-label { font-size: 11px }
+}
+@media (max-width: 760px) {
+  html:root:has(.shell) {
+    --top-nav: 64px;
+    --bottom-nav: calc(65px + env(safe-area-inset-bottom));
+  }
+  .top.shell {
+    height: auto; min-height: var(--top-nav); gap: 10px;
+    padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  }
+  .top.shell .shell-brand { min-height: 44px; min-width: 44px; margin-inline: -8px; justify-content: center }
+  .top.shell .shell-brand span, .top.shell .shell-separator { display: none }
+  .top.shell .shell-project {
+    flex: 1; max-width: none; min-height: 44px; gap: 4px; font-size: 16px; color: var(--ink);
+  }
+  .top.shell .shell-project > span { white-space: normal; overflow-wrap: anywhere }
+  .top.shell .shell-tools { height: 44px }
+  .top.shell .shell-more { width: 44px; margin: 0 }
+  .top.shell .shell-nav {
+    padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right));
+    gap: 0; z-index: 20; background: #101114;
+  }
+  .top.shell .shell-nav a {
+    flex: 1; flex-direction: column; position: relative; min-width: 0; gap: 3px; margin: 0;
+    border: 0; padding: 0; font-size: 13px; line-height: 1.25;
+  }
+  .top.shell .shell-nav a[aria-current]::before {
+    content: ''; position: absolute; top: -1px; width: min(54px, 67%); height: 3px; border-radius: 2px;
+    background: var(--accent);
+  }
+  .top.shell .shell-nav svg { width: 21px; height: 21px }
+  .top.shell .team-account button { min-height: 44px }
+  .top.shell + main:not(.shell-map) {
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+    padding-bottom: 20px;
+  }
+  .top.shell + main :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 }

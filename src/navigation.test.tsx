@@ -11,6 +11,7 @@ function run(id: string) {
   const step = { status: 'passed', durationMs: 10, checkpoints: [] }
   return runSchema.parse({
     version: 1, id, project: 'Shop', startedAt: '2026-12-13T00:00:00Z', status, durationMs: 70,
+    browser: 'chromium', viewport: { width: 900, height: 600 },
     flows: [{ id: 'checkout', name: 'Checkout', status, attempts: [{ status, durationMs: 70, steps: [
       { ...step, name: 'Confirm', checkpoints: [{
         name: 'Confirm', screenshot,
@@ -121,6 +122,19 @@ test('run labels normalize the timestamp to UTC instead of using the rendering l
   assert.match(render('#runs', current), /Shop · 2026-12-14 07:45:01 UTC · passed/)
 })
 
+test('Run information preserves a Map return and explains why an unknown environment cannot be approved', () => {
+  const current = run('candidate')
+  const origin = '#map?run=candidate&step=4&review=1'
+  delete current.browser
+  const html = render(`#runs?run=candidate&step=4&return=${encodeURIComponent(origin)}`, current)
+  assert.match(html, /<summary>Run information<\/summary>/)
+  assert.match(html, /href="#map\?run=candidate&amp;step=4&amp;review=1"/)
+  assert.match(html, /disabled="">Approve as baseline/)
+  assert.match(html, /Baseline approval requires a recorded browser and viewport/)
+  assert.match(html, /class="runner-details" open=""/)
+  assert.doesNotMatch(html, /Confirm approval/)
+})
+
 test('Runs links missing checkpoints to the approved attempt without adding current steps or issues', () => {
   const baseline = run('reference')
   const flow = baseline.flows[0]
@@ -199,4 +213,32 @@ test('Issues and Runs review tagged failures first, then unmapped failures in or
   assert.match(render('#runs?run=candidate&step=3', current), /Failure 2 of 3/)
   assert.match(render('#runs?run=candidate&step=5', current), /Failure 3 of 3/)
   assert.deepEqual([...initial.matchAll(/class="step" href="#runs\?run=candidate&amp;step=(\d+)"/g)].map(m => m[1]), ['0', '1', '2', '3', '4', '5'])
+})
+
+test('Runs and Issues skip expected failures from passed attempts, but retain their exact runner output', () => {
+  const candidate = run('candidate')
+  const [accepted] = candidate.flows[0].attempts
+  accepted.expectedFailure = true
+  accepted.status = 'passed'
+  accepted.steps[4].error = 'Expected text'
+  accepted.steps[4].native = { kind: 'assertion', index: 8 }
+  candidate.flows[0].attempts.push({
+    expectedFailure: true, status: 'failed', error: 'Test passed unexpectedly', durationMs: 5,
+    steps: [{ name: 'Action', status: 'passed', durationMs: 5, checkpoints: [] }],
+  })
+  const runs = render('#runs', candidate)
+  assert.match(runs, /1 failed/)
+  assert.match(runs, /0 changed/)
+  assert.match(runs, /step=6" aria-current="step"/)
+  const details = render('#runs?run=candidate&step=4', candidate)
+  assert.match(details, /Attempt passed \(expected failure\)/)
+  assert.match(details, /<pre>Expected text<\/pre>/)
+  assert.doesNotMatch(details, /role="alert"|aria-label="Failed steps"/)
+  const issues = render('#issues', candidate)
+  assert.match(issues, /1 failed step/)
+  assert.match(issues, /Test passed unexpectedly/)
+  assert.deepEqual([...issues.matchAll(/class="issueRow" href="#issues\?run=candidate&amp;step=(\d+)"/g)].map(row => row[1]), ['6'])
+  candidate.flows[0].attempts.pop()
+  candidate.status = candidate.flows[0].status = 'passed'
+  assert.match(render('#issues', candidate), /No failures or changes found/)
 })

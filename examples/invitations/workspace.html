@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Canopy · Fern Studio</title>
+<style>
+  @font-face { font-family: Inter; src: url('/inter.woff2'); font-weight: 100 900 }
+  * { box-sizing: border-box }
+  body { margin: 0; background: #eef2ec; font: 16px/1.4 Inter, sans-serif; color: #143e36 }
+  header, .row, footer, .identity { display: flex; align-items: center; gap: 14px }
+  header { padding: 0 44px; height: 68px; background: #143e36; color: white; font-weight: 700; font-size: 22px; letter-spacing: -.8px }
+  header small { color: #daebe3; border-left: 1px solid #56766f; padding-left: 16px; font: 500 15px Inter; letter-spacing: 0 }
+  .leaf { width: 24px; height: 24px; background: #b9e789; border-radius: 12px 0 }
+  .identity { margin-left: auto; font-size: 15px; font-weight: 500; letter-spacing: 0 }
+  i { display: grid; place-items: center; border-radius: 50%; width: 38px; height: 38px; background: #fae5b4; color: #694213; font: 700 14px Inter }
+  i.moss { background: #d1e5f8; color: #30557e }
+  i.sage { background: #cdebd8; color: #155442 }
+  main { width: 594px; margin: 34px auto; background: white; border-radius: 20px; overflow: hidden; box-shadow: 0 8px 26px #163e3010, 0 0 0 1px #173a3112 }
+  .cover { position: relative; padding: 24px 32px; background: #dceecb; overflow: hidden }
+  .cover::before, .cover::after { content: ''; position: absolute; width: 196px; height: 156px; bottom: -92px; border-radius: 100% 0; transform: rotate(-16deg); right: 44px; background: #28735f }
+  .cover::after { transform: rotate(32deg); right: -62px; bottom: -52px; background: #86b76d }
+  .sun { position: absolute; top: 16px; right: 96px; width: 56px; height: 56px; background: #f2ae54; border-radius: 50% }
+  .label { font-size: 12px; font-weight: 700; letter-spacing: 1.8px; text-transform: uppercase }
+  h1 { margin: 4px 0 0; font-size: 30px; letter-spacing: -1.1px }
+  section { padding: 24px 32px 30px }
+  h2 { font-size: 24px; letter-spacing: -.6px; margin: 0 0 5px }
+  p, small { color: #586f68; margin: 0 }
+  .row { padding: 14px 0; border-bottom: 1px solid #dfe8e3; font-weight: 600 }
+  .row span { margin-left: auto; font-weight: 500; color: #536e65 }
+  footer { margin-top: 24px }
+  button { cursor: pointer; border: 0; border-radius: 10px; background: #15654f; color: white; font: 650 17px Inter; padding: 14px 22px; width: 100% }
+  button:disabled, .quiet { background: #edf3ef; color: #52695e }
+  .quiet { width: auto }
+  .roles { display: flex; gap: 14px; margin-top: 20px }
+  label { cursor: pointer; flex: 1; padding: 14px; border: 1px solid #d8e3dd; border-radius: 12px; font-weight: 650 }
+  label:has(:checked) { border-color: #15654f; background: #eef9f1 }
+  input { accent-color: #15654f; margin: 0 8px 0 0 }
+  small { display: block; font-size: 14px; font-weight: 450; margin-top: 4px }
+  .access { padding: 18px 20px; margin-top: 22px; border-radius: 12px; background: #e1f4ec; color: #105943 }
+  .access strong { display: block; font-size: 28px; letter-spacing: -.8px }
+  .granted { animation: reveal 220ms ease-out }
+  .editor { background: #ffead7; color: #943c14; animation: reveal 540ms ease-in }
+  .editor + footer button { background: #ae4617 }
+  @keyframes reveal { from { opacity: 0; transform: translateY(12px) } }
+</style>
+<header><div class="leaf"></div>Canopy<small>Fern Studio</small><div class="identity">Pine<i>PI</i></div></header>
+<main>
+  <div class="cover"><div class="sun"></div><div class="label">Editorial project</div><h1 data-flow>Summer journal</h1></div>
+  <section>
+    <h2>Project members</h2>
+    <p>Manage who can work on this issue.</p>
+    <div class="row"><i>PI</i>Pine<span>Owner</span></div>
+    <div class="row"><i class="moss">MO</i>Moss<span>Editor</span></div>
+    <footer><button data-flow onclick="invite()">Invite member</button></footer>
+  </section>
+</main>
+<script>
+  const panel = document.querySelector('section')
+  let role
+  function invite() {
+    panel.innerHTML = `
+      <h2>Invite a teammate</h2>
+      <div class="row"><i class="sage">SA</i>Sage<span>Fern Studio</span></div>
+      <div class="roles">
+        <label><input name="role" value="Viewer" type="radio">Viewer<small>Read the journal</small></label>
+        <label><input name="role" value="Editor" type="radio" checked>Editor<small>Make changes</small></label>
+      </div>
+      <footer><button data-flow onclick="send()">Send invite</button></footer>`
+  }
+  function send() {
+    role = panel.querySelector('input:checked').value
+    document.querySelector('.identity').innerHTML = 'Sage<i class="sage">SA</i>'
+    panel.innerHTML = `
+      <h2>You’re invited, Sage</h2>
+      <p>Pine invited you to join Summer journal.</p>
+      <div class="access" data-flow><div class="label">Invited as</div><strong data-testid="role">${role}</strong></div>
+      <footer><button class="quiet" onclick="decline()">Decline</button><button data-flow onclick="accept()">Accept invite</button></footer>`
+  }
+  function decline() {
+    panel.innerHTML = '<h2>Invitation declined</h2><p data-flow data-testid="notice">You have not joined this project.</p>'
+  }
+  function accept() {
+    const edit = role === 'Editor' || location.pathname === '/regression'
+    panel.innerHTML = `
+      <h2>Welcome to the project</h2>
+      <p>You joined Summer journal as a ${role}.</p>
+      <div class="access granted ${edit ? 'editor' : ''}" data-flow="permission">
+        <div class="label">Your project access</div>
+        <strong data-testid="permission">${edit ? 'Can edit' : 'View only'}</strong>
+      </div>
+      <footer><button data-flow ${edit ? '' : 'disabled'} onclick="editJournal()">Edit project</button></footer>`
+  }
+  function editJournal() {
+    const title = document.querySelector('h1')
+    title.contentEditable = 'true'
+    title.focus()
+  }
+</script>
+</html>

@@ -2,14 +2,18 @@ import { ArrowLeft, ArrowUpRight, BadgeCheck, Bug, Check, ChevronLeft, ChevronRi
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Attempt, Run } from '../shared/schema'
 import type { Issue } from '../shared/board'
-import Approval from './Approval'
+import { hasComparisonScope } from '../shared/scope.ts'
+import Approval, { approvalUnavailable } from './Approval'
 import Issues, { issueLink } from './Issues'
 import { Brand, Motion } from './Observations'
 import Visual from './Visual'
 import { asset, useViewer, type ViewerItem } from './Viewer'
 import { bugDraft, failureSummary, failureTitle } from './failure'
-import { failureIndices, isDistinctChange, precedingCheckpoint, review, reviewRun, runLabel, type Entry } from './review'
+import { failureIndices, isDistinctChange, precedingCheckpoint, review, reviewRun, type Entry } from './review'
+import { RunSelector } from './RunSelector'
+import { PhoneBack, usePhone } from './Phone'
 import { guest } from './source'
+import { useWorkspace } from './Workspace'
 
 type Props = {
   runs: Run[]
@@ -28,6 +32,7 @@ function link(id: string, index?: number, view?: View, scope?: URLSearchParams) 
   const params = new URLSearchParams({ run: id })
   if (index !== undefined) params.set('step', String(index))
   if (view) params.set('view', view)
+  if (view && scope?.get('return')?.startsWith('#map?')) params.set('return', scope.get('return')!)
   for (const key of ['flow', 'flowId']) {
     const value = scope?.get(key)
     if (value) params.set(key, value)
@@ -43,9 +48,9 @@ function mapLink(run: Run, entry: Entry, index: number, view: View) {
     params.set('node', entry.capture.screenId)
     params.set('visit', String(index))
     if (entry.failure) params.set('review', '1')
-  } else if (entry.failure) params.set('step', String(index))
+  } else if (entry.failure || entry.expectedError) params.set('step', String(index))
   else params.set('review', '0')
-  if (entry.capture?.screenId || entry.failure) params.set('view', view)
+  if (entry.capture?.screenId || entry.failure || entry.expectedError) params.set('view', view)
   return `#map?${params}`
 }
 
@@ -151,7 +156,7 @@ function Journey({ run, entries, index, params, indices, native }: Trace & { ind
 
 function Summary({ entry, flow }: { entry: Entry; flow: string }) {
   const title = failureTitle(entry.title, entry.failure)
-  if (!entry.failure) return <h1>{title}</h1>
+  if (!entry.failure || entry.assertionIndex !== undefined) return <h1>{title}</h1>
   const summary = failureSummary(entry.failure)
   const text = entry.failure.startsWith('expect.toHaveText failed') && /^Expected (.+), saw (.+)$/.exec(summary)
   if (text) return <h1 role="alert">{flow}: expected {text[1]}, saw <span className="observed">{text[2]}</span></h1>
@@ -215,9 +220,11 @@ function AttemptGallery({ run, entry }: { run: Run; entry: Entry }) {
 function StepDetail({ run, entries, index, params, report, failures, native }: Trace & {
   report: Props['report']; failures?: number[]; native?: NativeRow
 }) {
+  const team = useWorkspace()
   const entry = entries[index]
   const flow = run.flows[entry.flowIndex]
-  const plain = (entry.failure || native) && !entry.after && !entry.before && !entry.capture
+  const diagnostic = entry.failure ?? entry.expectedError
+  const plain = (diagnostic || native) && !entry.after && !entry.before && !entry.capture
   const checkpoint = !entry.capture && entry.failure && entry.after ? precedingCheckpoint(entries, index) : -1
   const previous = entries[checkpoint]
   const related = previous?.changes.filter(name => name !== 'Visual')
@@ -225,7 +232,7 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
   const view: View = requested === 'Motion' || requested === 'Brand' || requested === 'Visual'
     ? requested : entry.changes[0] || 'Visual'
   const inIssues = !failures
-  const [showLog, setShowLog] = useState(false)
+  const [showLog, setShowLog] = useState(() => !!entry.expectedError || !!params.get('return')?.startsWith('#map?'))
   const draft = () => report(bugDraft(run.id, index, entry, view))
   return <div className="step-review">
     {failures && <div className="review-context">
@@ -239,7 +246,8 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
     <div className={`detailHead${plain ? ' plain' : ''}`}>
       <div className="review-heading">
         <Summary entry={entry} flow={flow.name}/>
-        {!guest && <button className="action primary" onClick={draft}><Bug size={15}/>Draft bug</button>}
+        {!guest && (team ? <team.IssueAction run={run} index={index} attempt={entry.attemptIndex} draft={draft}/> :
+          <button className="action primary" onClick={draft}><Bug size={15}/>Draft bug</button>)}
       </div>
       {native && <div className="native-context">
         <strong>{native.label}</strong>
@@ -250,6 +258,9 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
         </a>}
       </div>}
       {entry.note && <p className="muted note">{entry.note}</p>}
+      {entry.assertionIndex !== undefined && <a className="reference" href={link(run.id, entry.assertionIndex, undefined, params)}>
+        Review failed assertion · Step {entry.assertionIndex + 1}<ChevronRight size={14}/>
+      </a>}
       {previous && (related?.length || (!entry.before && previous.before && previous.after)) ?
         <div className="row review-related">
           Preceding checkpoint
@@ -277,14 +288,14 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
           <Brand pairs={entry.brand} compare={entry.compare}/>}
     </div>}
     <div className="review-footer">
-      <details className="runner-details" onToggle={event => setShowLog(event.currentTarget.open)}>
+      <details className="runner-details" open={showLog} onToggle={event => setShowLog(event.currentTarget.open)}>
         <summary>Runner details</summary>
         {showLog && <p>{entry.title} · {entry.status}</p>}
-        {showLog && entry.failure && <pre>{entry.failure}</pre>}
+        {showLog && diagnostic && diagnostic !== 'failed' && <pre>{diagnostic}</pre>}
       </details>
       <div className="review-main-actions">
         <a className="action" href={mapLink(run, entry, index, view)}><Network size={14}/>
-          {entry.capture?.screenId || entry.failure ? 'Show on Map' : 'View flow'}
+          {entry.capture?.screenId || diagnostic ? 'Show on Map' : 'View flow'}
         </a>
         {inIssues && <a className="action" href={link(run.id, index, view, params)}>
           Open in Runs<ArrowUpRight size={14}/>
@@ -295,17 +306,21 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
 }
 
 export default function Explorer({ runs, baselineId, route, mapHref, busy, refresh, report }: Props) {
+  const team = useWorkspace()
+  const phone = usePhone()
+  const [listOrigin, setListOrigin] = useState<{ list: string; hash: string }>()
   const baseline = runs.find(run => run.id === baselineId)
   const params = new URLSearchParams(route.split('?')[1])
   if (route.split('?')[0] === '#issues') {
-    const rows = runs.flatMap(run => {
+    const selected = team ? runs.slice(0, 1) : runs
+    const rows = selected.flatMap(run => {
       const steps = review(run, baseline)
       const changedOnly = steps.flatMap((entry, index) =>
         !entry.failure && isDistinctChange(entry, index, steps) ? [index] : [])
       return [...failureIndices(steps), ...changedOnly].map(index => ({ run, entry: steps[index], index, steps }))
     })
     rows.sort((a, b) => Number(!!b.entry.failure) - Number(!!a.entry.failure))
-    return <Issues rows={rows} runs={runs} baseline={baseline} params={params} detail={({ run, index, steps }, detailParams) =>
+    return <Issues rows={rows} runs={selected} baseline={baseline} params={params} detail={({ run, index, steps }, detailParams) =>
       <StepDetail run={run} entries={steps} index={index} params={detailParams} report={report}/>}/>
   }
   const run = params.has('run') ? runs.find(r => r.id === params.get('run')) : runs[0]
@@ -323,44 +338,60 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
   const index = params.has('step') ? Number(params.get('step')) : failures[0] ?? changes[0] ?? indices[0]
   const entry = indices.includes(index) && entries[index]
   const native = nativeRows(run, entries)
+  const detail = params.has('step')
+  const list = link(run.id, undefined, undefined, params)
+  const origin = params.get('return')
+  const fromMap = origin && origin.startsWith('#map?') && new URLSearchParams(origin.slice(5)).get('run') === run.id
+  const latest = team ? team.history.latestId : runs[0]?.id
+  const back = listOrigin?.list === list && (latest === run.id || listOrigin.hash.includes('run=')) ? listOrigin.hash : list
+  const identity = <>
+    <p className="meta run-identity">
+      <time dateTime={run.startedAt}>{new Date(run.startedAt).toISOString().slice(0, 19).replace('T', ' ')} UTC</time>
+      <span>{run.id}</span>
+    </p>
+    {baseline && missing.length > 0 && <details key={`${run.id}:${baseline.id}`} className="meta">
+      <summary>Missing evidence: {missing.length} baseline checkpoint{missing.length === 1 ? '' : 's'}</summary>
+      {missing.map(item => <a className="reference" key={item.index} href={link(baseline.id, item.index)}>
+        {item.flow} / {item.title}<ArrowUpRight size={14}/>
+      </a>)}
+    </details>}
+  </>
+  const actions = <div className="row">
+    <a className="action" href={fromMap ? origin : map}><ArrowLeft size={15}/>Back to map</a>
+    {!team && baselineId && baselineId !== run.id && <a className="reference" href={link(baselineId)}>
+      <BadgeCheck size={15}/>Baseline: {baselineId}
+    </a>}
+    {guest ? baselineId === run.id && <span className="badge good"><BadgeCheck size={16}/>Approved baseline</span> : !team &&
+      (hasComparisonScope(run) ? <Approval key={run.id} {...{ runId: run.id, baselineId, busy, refresh }}/> :
+        <><button className="action" disabled>Approve as baseline</button><span className="muted">{approvalUnavailable}</span></>)}
+  </div>
   return <>
-    <div className="section overview run-overview">
+    {phone && detail ? <PhoneBack href={fromMap ? origin : back}>{fromMap ? 'Back to map' : 'Back to steps'}</PhoneBack> : <>
+    <div className="section overview run-overview" data-phone-location={phone ? list : undefined}>
       <div>
         <div className="row">
           <strong className="run-label">Runs</strong>
-          <select aria-label="Choose run" value={run.id} onChange={e => { location.hash = link(e.target.value) }}>
-            {runs.map(item => <option key={item.id} value={item.id}>{runLabel(item)}</option>)}
-          </select>
+          <RunSelector run={run} runs={runs} link={link}/>
           <span className={`badge ${failures.length ? 'bad' : 'good'}`}>{failures.length ? <CircleX size={14}/> : <Check size={14}/>}{failures.length} failed</span>
           <span className="muted">{changes.length} changed</span>
           {(flow || flowId) && <a className="reference" href={link(run.id)}>All flows</a>}
         </div>
-        <p className="meta run-identity">
-          <time dateTime={run.startedAt}>{new Date(run.startedAt).toISOString().slice(0, 19).replace('T', ' ')} UTC</time>
-          <span>{run.id}</span>
-        </p>
-        {baseline && missing.length > 0 && <details key={`${run.id}:${baseline.id}`} className="meta">
-          <summary>Missing evidence: {missing.length} baseline checkpoint{missing.length === 1 ? '' : 's'}</summary>
-          {missing.map(item => <a className="reference" key={item.index} href={link(baseline.id, item.index)}>
-            {item.flow} / {item.title}<ArrowUpRight size={14}/>
-          </a>)}
-        </details>}
-      </div>
-      <div className="row">
-        <a className="action" href={map}><ArrowLeft size={15}/>Back to map</a>
-        {baselineId && baselineId !== run.id && <a className="reference" href={link(baselineId)}>
-          <BadgeCheck size={15}/>Baseline: {baselineId}
-        </a>}
-        {guest ? baselineId === run.id && <span className="badge good"><BadgeCheck size={16}/>Approved baseline</span> :
-          <Approval key={run.id} {...{ runId: run.id, baselineId, busy, refresh }}/>}
+        <details className="phone-run-info">
+          <summary>Run information</summary>
+          {identity}{actions}
+        </details>
       </div>
     </div>
-    <div className="workspace run-review">
-      <Journey key={run.id} {...{ run, entries, index, params, indices, native }}/>
-      {entry ? <section className="panel detail" tabIndex={-1} key={`${run.id}:${index}:${baselineId}`}>
+    {team && <team.RunReview key={run.id} run={run} scope={team.scope} history={team.history}/>}
+    </>}
+    <div className="workspace run-review" onClickCapture={phone && !detail ? event => {
+      if ((event.target as Element).closest('a.step')) setListOrigin({ list, hash: location.hash })
+    } : undefined}>
+      {(!phone || !detail) && <Journey key={run.id} {...{ run, entries, index, params, indices, native }}/>}
+      {(!phone || detail || !indices.length) && (entry ? <section className="panel detail" tabIndex={-1} key={`${run.id}:${index}:${baselineId}`}>
         <StepDetail {...{ run, entries, index, params, report, failures }} native={native.get(index)}/>
         <AttemptGallery run={run} entry={entry}/>
-      </section> : <div className="panel empty">{entries.length ? 'Step not found. Select a step.' : 'No steps recorded.'}</div>}
+      </section> : <div className="panel empty">{entries.length ? 'Step not found. Select a step.' : 'No steps recorded.'}</div>)}
     </div>
   </>
 }

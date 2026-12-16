@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { runSchema } from '../shared/schema'
+import { runSchema, type Run } from '../shared/schema'
 import { bugDraft, failureSummary, failureTitle } from './failure'
-import { review } from './review'
+import { review, reviewRun } from './review'
 
 const step = {
   name: 'Confirm', status: 'passed', durationMs: 420,
@@ -81,6 +81,42 @@ test('does not invent a comparison without a compatible approved reference', () 
     assert.ok(entry.note)
     assert.deepEqual(entry.changes, [])
   }
+})
+
+test('unknown or mixed browser and viewport never compare, while known-scope approvals still do', () => {
+  const without = (source: Run, ...keys: ('browser' | 'viewport')[]) => {
+    const copy = structuredClone(source)
+    for (const key of keys) delete copy[key]
+    return copy
+  }
+  const current = run('candidate')
+  const baseline = run('reference')
+  current.flows[0].attempts[0].steps[1].checkpoints[0].screenshot = 'b'.repeat(64)
+  const pairs: [Run, Run][] = [
+    [without(current, 'browser'), without(baseline, 'browser')],
+    [without(current, 'viewport'), without(baseline, 'viewport')],
+    [without(current, 'browser', 'viewport'), without(baseline, 'browser', 'viewport')],
+    [without(current, 'browser'), baseline],
+    [current, without(baseline, 'viewport')],
+    [without(current, 'browser'), without(baseline, 'viewport')],
+    [{ ...current, browser: ' ' }, { ...baseline, browser: ' ' }],
+    [{ ...current, browser: 'unknown' }, { ...baseline, browser: 'unknown' }],
+    [{ ...current, browser: ' Unknown ' }, { ...baseline, browser: ' Unknown ' }],
+    [{ ...current, browser: 'UNKNOWN' }, baseline],
+  ]
+  for (const [index, [a, b]] of pairs.entries()) {
+    const { entries, missing } = reviewRun(a, b)
+    assert.deepEqual(missing, [], `pair ${index}`)
+    for (const entry of entries) {
+      assert.equal(entry.compare, false, `pair ${index}`)
+      assert.equal(entry.before, undefined)
+      assert.deepEqual(entry.changes, [])
+      assert.match(entry.note, /Browser or viewport not recorded/)
+    }
+  }
+  const known = review(current, baseline)
+  assert.ok(known.every(entry => entry.compare))
+  assert.deepEqual(known[1].changes, ['Visual'])
 })
 
 test('distinguishes missing observations from captured empty lists and matches attempt scope', () => {

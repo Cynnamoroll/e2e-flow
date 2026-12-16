@@ -1,10 +1,12 @@
-import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleDashed, CircleX, FileText, Search } from 'lucide-react'
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleDashed, CircleX, FileText, Image, Search, SlidersHorizontal } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Run } from '../shared/schema'
 import { failureSummary, failureTitle } from './failure'
+import { PhoneBack, usePhone } from './Phone'
 import { runLabel, type Entry } from './review'
 import { asset, useViewer, type ViewerItem } from './Viewer'
 import { captureItem } from './Visual'
+import { useWorkspace } from './Workspace'
 
 type Row = { run: Run; entry: Entry; steps: Entry[]; index: number }
 type Props = {
@@ -45,12 +47,16 @@ function flowOptions(runs: Run[]) {
 }
 
 export default function Issues({ rows, runs, baseline, params, detail }: Props) {
+  const team = useWorkspace()?.history
+  const phone = usePhone()
+  const sheet = useRef<HTMLDialogElement>(null)
   const open = useViewer()
   const list = useRef<HTMLElement>(null)
+  const [origin, setOrigin] = useState<{ filters: string; hash: string }>()
   const back = useRef<HTMLAnchorElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const last = useRef<HTMLAnchorElement | null>(null)
-  const runId = params.get('scope') === 'all' ? '' : params.get('run') || runs[0]?.id || ''
+  const runId = !team && params.get('scope') === 'all' ? '' : params.get('run') || runs[0]?.id || ''
   const scoped = runId ? runs.filter(run => run.id === runId) : runs
   const run = runId ? scoped[0] : undefined
   const flow = params.get('flow') || ''
@@ -61,7 +67,8 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
   const query = params.get('q') || ''
   const search = query.trim().toLowerCase()
   const expanded = params.has('step')
-  const filtered = !!(search || kind || flow || flowId)
+  const filterCount = [search, kind, flow || flowId].filter(Boolean).length
+  const filtered = filterCount > 0
   const filters = new URLSearchParams(runId ? { run: runId } : { scope: 'all' })
   const base = listLink(filters)
   if (flow) filters.set('flow', flow)
@@ -80,7 +87,7 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
   const changed = visible.filter(row => row.entry.changes.length)
   const overlap = failures.length + changed.length - visible.length
   const selected = expanded ? visible.find(row =>
-    row.run.id === params.get('run') && String(row.index) === params.get('step')) : visible[0]
+    row.run.id === params.get('run') && String(row.index) === params.get('step')) : phone ? undefined : visible[0]
   const position = selected ? failures.indexOf(selected) : -1
   const view = evidence(kind) ? kind : undefined
   const detailParams = new URLSearchParams(params)
@@ -94,11 +101,18 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
   }, [listHref])
 
   useLayoutEffect(() => {
-    const field = input.current!
-    if (field.value !== query) field.value = query
-  }, [query])
+    const field = input.current
+    if (field && field.value !== query) field.value = query
+  }, [query, phone])
 
   useLayoutEffect(() => {
+    if (phone) {
+      if (expanded) {
+        sheet.current?.close()
+        list.current?.parentElement?.querySelector<HTMLAnchorElement>('.issueBack')?.focus({ preventScroll: true })
+      }
+      return
+    }
     if (expanded) {
       const current = list.current?.querySelector<HTMLAnchorElement>('[aria-current]')
       if (current) {
@@ -110,13 +124,14 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
       last.current.focus({ preventScroll: true })
       last.current = null
     }
-  }, [expanded, selected?.index, selected?.run.id])
+  }, [phone, expanded, selected?.index, selected?.run.id])
 
   function filter(values: Record<string, string>) {
     // A second change can arrive before React receives the previous hashchange.
     const next = new URLSearchParams(location.hash.split('?')[1])
     next.delete('step')
     next.delete('view')
+    if (team) next.delete('scope')
     if (next.get('scope') === 'all') next.delete('run')
     else if (!next.has('run') && runId) next.set('run', runId)
     for (const [key, value] of Object.entries(values)) {
@@ -134,16 +149,59 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
     if (!anchor) return
     anchor.focus({ preventScroll: true })
     anchor.scrollIntoView({ block: 'nearest' })
-    if (!back.current?.offsetWidth) location.replace(anchor.hash)
+    if (!phone && !back.current?.offsetWidth) location.replace(anchor.hash)
   }
 
-  return <div className="issueWorkspace" data-open={expanded}>
+  const controls = <div className="issueFilters">
+    <div className="issueSearch">
+      <Search size={16}/>
+      <input ref={input} type="search" aria-label="Search issues" defaultValue={query}
+        placeholder={!phone && filtered ? 'Search' : 'Search steps or failures'}
+        onChange={e => filter({ q: e.target.value })}/>
+      {!phone && filtered && <button onClick={() => location.replace(base)}>Clear filters</button>}
+    </div>
+    <div className="row">
+      <select aria-label="Filter by flow" value={choice(flow, flowId)} onChange={event => {
+        const next = choices[event.target.selectedIndex - 1]
+        filter({ flow: next?.name || '', flowId: next?.id || '' })
+      }}>
+        <option value="">All flows</option>
+        {choices.map(({ name, id }) => <option key={choice(name, id)} value={choice(name, id)}>
+          {name}{id && ` · ${id}`}
+        </option>)}
+      </select>
+      <select aria-label="Filter issues" value={kind} onChange={e => filter({ kind: e.target.value })}>
+        <option value="">All evidence</option>
+        {kinds.map(name => <option key={name}>{name}</option>)}
+      </select>
+    </div>
+  </div>
+
+  return <div className="issueWorkspace" data-open={expanded} data-phone-location={phone && !expanded ? listHref : undefined}>
     <div className="issueHeading">
       <h1>Issues</h1>
+      {phone && <>
+        <button className="action issueFilterButton" aria-haspopup="dialog" onClick={() => sheet.current?.showModal()}>
+          <SlidersHorizontal size={16}/>Filters{filtered && ` (${filterCount})`}
+        </button>
+        <dialog className="issueFilterSheet" ref={sheet} aria-labelledby="issue-filter-title">
+          <div className="section">
+            <h2 id="issue-filter-title">Filter issues</h2>
+            <button onClick={() => sheet.current?.close()}>Close</button>
+          </div>
+          {controls}
+          <div className="row">
+            <button disabled={!filtered} onClick={() => location.replace(base)}>Clear filters</button>
+            <button className="action primary" onClick={() => sheet.current?.close()}>
+              Show {visible.length} {visible.length === 1 ? 'step' : 'steps'}
+            </button>
+          </div>
+        </dialog>
+      </>}
       <label className="issueRun" title={run && runLabel(run)}>
         {run ? <>
-          <strong>{run.project}</strong>
-          <span className="mono">{run.id.slice(0, 8)}</span>
+          <strong>{phone ? run.project : run.id === (team ? team.latestId : runs[0]?.id) ? 'Latest run' : `Run ${run.id.slice(0, 8)}`}</strong>
+          {phone && <span className="mono">{run.id.slice(0, 8)}</span>}
           <span className="issueStatus" data-status={run.status}>{run.status}</span>
           <time dateTime={run.startedAt}>{new Date(run.startedAt).toISOString().slice(0, 19).replace('T', ' ')} UTC</time>
         </> : runId ? 'Run unavailable' : 'All runs'}
@@ -152,46 +210,31 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
           const id = event.target.value
           filter({ run: id, scope: id ? '' : 'all', flow: '', flowId: '' })
         }}>
-          <option value="">All runs</option>
+          {!team && <option value="">All runs</option>}
           {!scoped.length && runId && <option value={runId}>Run unavailable</option>}
-          {runs.map(item => <option key={item.id} value={item.id}>{runLabel(item)} · {item.id.slice(0, 8)}</option>)}
+          {team ? team.summaries.map(item => <option key={item.id} value={item.id}>
+            {item.startedAt} · {item.status} · {item.id.slice(0, 8)}
+          </option>) : runs.map(item => <option key={item.id} value={item.id}>{runLabel(item)} · {item.id.slice(0, 8)}</option>)}
         </select>
       </label>
+      {team && <div className="issueScope">
+        {team.hasMore && <button disabled={team.loading} onClick={() => void team.loadMore()}>Load older runs</button>}
+        <a href="#board">Track across runs on Board <ArrowUpRight size={14}/></a>
+      </div>}
       <div className="issueCounts" role="status">
         <span><CircleX size={15}/>{failures.length} failed {failures.length === 1 ? 'step' : 'steps'}</span>
         <span><CircleDashed size={15}/>{changed.length} changed</span>
-        <span><strong>{visible.length} unique {visible.length === 1 ? 'step' : 'steps'}</strong>
-          {overlap > 0 && ` · ${overlap} both failed and changed`}</span>
+        {phone && <span><strong>{visible.length} unique {visible.length === 1 ? 'step' : 'steps'}</strong>
+          {overlap > 0 && ` · ${overlap} both failed and changed`}</span>}
       </div>
     </div>
     <aside className="panel issueList" ref={list} aria-label="Issue list">
-      <div className="issueFilters">
-        <div className="issueSearch">
-          <Search size={16}/>
-          <input ref={input} type="search" aria-label="Search issues" placeholder="Search steps or failures" defaultValue={query}
-            onChange={e => filter({ q: e.target.value })}/>
-          {filtered && <button onClick={() => location.replace(base)}>Clear filters</button>}
-        </div>
-        <div className="row">
-          <select aria-label="Filter by flow" value={choice(flow, flowId)} onChange={event => {
-            const next = choices[event.target.selectedIndex - 1]
-            filter({ flow: next?.name || '', flowId: next?.id || '' })
-          }}>
-            <option value="">All flows</option>
-            {choices.map(({ name, id }) => <option key={choice(name, id)} value={choice(name, id)}>
-              {name}{id && ` · ${id}`}
-            </option>)}
-          </select>
-          <select aria-label="Filter issues" value={kind} onChange={e => filter({ kind: e.target.value })}>
-            <option value="">All evidence</option>
-            {kinds.map(name => <option key={name}>{name}</option>)}
-          </select>
-        </div>
-      </div>
+      {!phone && controls}
       {!visible.length && <p className="empty">{filtered ? 'No matching issues.' : 'No failures or changes found.'}</p>}
       {visible.map((row, i) => {
         const { run, index, entry } = row
-        const title = `${entry.flow} / ${failureTitle(entry.title, entry.failure)}`
+        const name = failureTitle(entry.title, entry.failure)
+        const title = `${entry.flow} / ${name}`
         const shot = captureItem(run, entry, index, 'current')
         const imageIndex = gallery.length
         if (shot) gallery.push(shot)
@@ -200,15 +243,17 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
           {i === failures.length && <h2 className="issueGroup changed"><CircleDashed size={15}/>Changed only <span>{visible.length - failures.length}</span></h2>}
           <div className="issueItem">
             {shot ? <button className="issueThumb" aria-label={`View screenshot: ${title}`} aria-haspopup="dialog" onClick={() => open(gallery, imageIndex)}>
-              <img src={asset(shot.hash)} alt="" loading="lazy"/>
+              {phone ? <img src={asset(shot.hash)} alt="" loading="lazy"/> : <Image size={18}/>}
             </button> : <span className="issueText"><FileText size={19}/></span>}
             <a className="issueRow" href={href(row)} aria-current={row === selected ? 'true' : undefined}
+              onClick={phone ? () => setOrigin({ filters: listHref, hash: location.hash }) : undefined}
               onKeyDown={e => navigate(e, i)} title={`${entry.flow} / ${entry.title} · ${run.id}`}>
               <div>
-                <strong>{title}</strong>
-                <p className="muted">{entry.failure && !entry.capture ? failureSummary(entry.failure) : entry.changes.join(' · ') || 'Failed'}</p>
+                <strong>{phone ? title : entry.flow}</strong>
+                <p className="muted">{phone ? (entry.failure && !entry.capture ? failureSummary(entry.failure) : entry.changes.join(' · ') || 'Failed') :
+                  <>{name} · Step {index + 1}{!runId && ` · ${run.id.slice(0, 8)}`}</>}</p>
               </div>
-              <small>{!runId && <>{run.id.slice(0, 8)}<br/></>}Step {index + 1}</small>
+              {phone ? <small>{!runId && `${run.id.slice(0, 8)} · `}Step {index + 1}</small> : <ChevronRight size={16}/>}
             </a>
           </div>
         </div>
@@ -218,7 +263,8 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
       key={`${selected?.run.id}:${selected?.index}:${baseline?.id}`}
       onKeyDown={e => { if (e.key === 'Escape' && back.current?.offsetWidth) back.current.click() }}>
       <div className="issueContext row">
-        <a href={listHref} className="issueBack" aria-label="Back to issues" ref={back}><ArrowLeft size={16}/>Back<span> to issues</span></a>
+        {phone ? expanded && <PhoneBack href={origin?.filters === listHref ? origin.hash : listHref} className="issueBack">Back to issues</PhoneBack> :
+          <a href={listHref} className="issueBack" aria-label="Back to issues" ref={back}><ArrowLeft size={16}/>Back<span> to issues</span></a>}
         {selected && <>
           <div className="issuePath">
             {selected.entry.failure ? <span className="badge bad"><CircleX size={15}/>Failed</span> :
@@ -240,7 +286,8 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
           </nav>}
         </>}
       </div>
-      {selected ? detail(selected, detailParams) : <p className="empty">{expanded ? 'Issue unavailable.' : 'No issue selected.'}</p>}
+      {selected ? detail(selected, detailParams) : <p className="empty">{expanded ? 'Issue unavailable.' :
+        filtered ? 'Try a different flow, evidence type or search.' : 'There are no failures or changes to review.'}</p>}
     </section>
   </div>
 }

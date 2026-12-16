@@ -1,114 +1,98 @@
+.map-drawer {
+  flex: none; width: var(--drawer); height: var(--map-height); position: sticky; top: 0;
+  z-index: 5; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid #393943;
+  background: var(--bg); box-shadow: -18px 0 52px #0003;
+}
+.map-drawer[data-expanded=true] { width: 100% }
+.map-view:has(.map-drawer[data-expanded=true]) .map-workspace { display: none }
+/* Translating a full-width sheet can widen the mobile layout viewport and shift fixed navigation. */
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  .map-drawer { animation: drawer-in .18s ease-out }
+  @keyframes drawer-in { from { transform: translateX(18px); opacity: .45 } }
+}
+.map-drawer-head {
+  position: sticky; top: 0; z-index: 2; background: var(--workspace-panel); border-bottom: 1px solid var(--line);
+  padding: 12px 20px; gap: 12px; font-size: 14px; font-weight: 520; color: var(--ink);
+}
+.map-drawer-head > button { margin-left: auto; min-height: 38px; padding-inline: 8px }
+.map-drawer-head > a:not(.map-return) { justify-content: center; width: 38px; height: 38px }
+.map-drawer-head > button:hover, .map-drawer-head > a:hover { border-radius: 8px; background: var(--hover) }
 .map-evidence {
-  --shot-height: clamp(130px, 18.4dvh, 165px);
-  display: grid;
-  grid-template: auto 1fr auto / minmax(340px, 32%) minmax(0, 1fr);
-  gap: 9px clamp(24px, 2.4vw, 40px);
-  flex: none;
-  min-width: 0;
-  max-height: 65dvh;
-  overflow: auto;
-  padding: 16px clamp(20px, 2.4vw, 40px) 23px;
-  background: var(--panel);
-  border-top: 1px solid var(--line);
+  width: 100%; min-width: 0; max-width: 1500px; margin: 0 auto; font-size: 16px;
+  padding: clamp(20px, 3vh, 36px) min(4%, var(--workspace-gutter)) 50px;
 }
-.map-evidence.me-plain { grid-template-columns: minmax(0, 1fr); max-height: 54dvh }
-.me-nav, .me-nav label, .me-nav button, .me-summary a, .me-actions, .me-actions > :is(button, a),
-.me-shot span, .me-tabs, .me-tabs button { display: flex; align-items: center; gap: 7px }
-.me-nav { gap: 0; color: var(--muted) }
-.me-nav label {
-  position: relative;
-  font-size: 13px;
-  font-weight: 620;
-  height: 36px;
-  color: var(--danger);
-  margin-right: 9px;
+.me-result, .me-values, .me-primary, .me-shot span, .me-details, .me-more summary { display: flex; align-items: center }
+.me-summary { margin-bottom: clamp(22px, 3vh, 36px) }
+.me-summary > p { font-size: 17px; color: var(--muted); margin-top: 8px }
+.me-summary > .me-note { font-size: 14px; margin-top: 16px }
+.me-result {
+  flex-wrap: wrap; gap: 18px; justify-content: space-between;
+  margin-block: clamp(24px, 3.5vh, 36px); align-items: center;
 }
-.me-nav label::after { content: ''; height: 16px; margin-left: 9px; border-right: 1px solid var(--line) }
-.me-nav select { position: absolute; inset: 0; width: 100%; opacity: 0 }
-.me-nav label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px }
-.me-nav button { width: 36px; height: 36px; justify-content: center; border-radius: 7px; color: var(--ink) }
-.me-nav button:last-child { color: var(--muted); margin-left: auto; margin-right: -9px }
-.me-nav button:enabled:hover, .me-actions button:hover { background: var(--hover) }
-.me-summary { overflow-wrap: anywhere; min-width: 0 }
-.me-summary h2 {
-  font-size: clamp(20px, 1.65vw, 24px);
-  font-weight: 640;
-  line-height: 1.28;
-  letter-spacing: -.7px;
+.me-result > p { flex: 1 1 55%; font-size: clamp(20px, 1.8vw, 28px); font-weight: 550; line-height: 1.35; white-space: pre-wrap }
+.me-values { gap: clamp(18px, 2.4vw, 42px); color: var(--muted); font-size: 15px; min-width: 0 }
+.me-values div { min-width: 0 }
+.me-values strong {
+  display: block; font-size: clamp(26px, 2.4vw, 38px); letter-spacing: -.03em; line-height: 1.22;
+  font-weight: 610; color: var(--ink); white-space: pre-wrap; margin-top: 2px;
 }
-.me-summary a { text-decoration: none; color: inherit; width: fit-content; max-width: 100%; gap: 12px }
-.me-summary a span, .me-summary > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.me-summary a svg, .me-summary > div { color: var(--muted) }
-.me-summary > div { font-size: 13px; margin-top: 3px }
-.me-summary code { font: 12px var(--mono) }
-.me-summary p { margin-top: 13px; font-size: 15px; color: #dbdbe4; line-height: 1.45 }
-.me-summary strong { font-family: var(--mono); font-weight: 600 }
-.me-summary strong:last-child { color: var(--danger) }
-.me-actions { gap: 10px; flex-wrap: wrap; padding-bottom: 9px }
-.me-actions > :is(button, a) {
-  justify-content: center; border-radius: 8px; padding: 0 14px; min-height: 39px;
-  color: var(--ink); background: var(--raised); border: 1px solid var(--line); font-size: 14px; font-weight: 550;
+.me-values div:last-child strong { color: var(--danger) }
+.me-values svg { margin-top: 14px }
+.me-primary {
+  padding: 0 25px; height: 48px; justify-content: center; gap: 10px; border-radius: 11px;
+  font-size: 16px; font-weight: 640; color: #201933; background: var(--accent);
 }
-.me-actions .me-primary { background: var(--accent); color: #1c1629; border-color: var(--accent); font-weight: 660 }
-.me-actions .me-primary:hover { background: #cbbcff }
-.me-actions a { margin-left: auto; text-decoration: none; color: var(--muted); border-color: transparent; background: none }
-.me-actions a:hover, .me-summary a:hover, .me-tabs button[aria-pressed=true], .me-tabs button:hover { color: var(--accent) }
-.me-actions span { order: 1; color: var(--danger); font-size: 13px; width: 100% }
-.me-media { grid-area: 1 / 2 / 4 / 3; position: relative; min-width: 0 }
-.me-tabs {
-  position: absolute; top: 0; right: 19px; z-index: 1;
-  gap: 10px; height: 36px; font-size: 13px; color: var(--muted); font-weight: 520;
+.me-primary svg { width: 20px; height: 20px }
+.me-primary:hover { background: #cebeff }
+.me-result [role=alert] { width: 100%; color: var(--danger); font-size: 14px }
+.me-pair {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: clamp(16px, 1.7vw, 28px); align-items: start;
 }
-.me-tabs button { height: 100%; gap: 6px }
-.me-pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px }
-.me-shot { border-radius: 8px; cursor: zoom-in; min-width: 0 }
-.me-shot span { height: 36px; font-size: 13px; font-weight: 550; white-space: nowrap }
-.me-shot span:last-child { height: var(--shot-height); justify-content: center; white-space: normal }
-.me-shot time { color: var(--muted); font-weight: 440 }
-.me-shot svg:last-child { margin-left: auto; color: var(--muted) }
+.me-shot { cursor: zoom-in; min-width: 0; border-radius: 10px }
+.me-shot span { font-size: 16px; font-weight: 580; gap: 9px; margin-bottom: 13px }
+.me-shot time { color: var(--muted); font-size: 13px; font-weight: 430; margin-left: 9px }
+.me-shot small { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 480; color: var(--muted); margin-left: auto }
+.me-shot:hover small, .me-shot:focus-visible small { color: var(--accent) }
 .me-shot img {
-  width: 100%; height: var(--shot-height); margin-top: 3px; display: block; border-radius: 8px;
-  object-fit: cover; object-position: 50% 30%;
+  width: 100%; height: auto; max-height: 60dvh; object-fit: contain; display: block;
+  border-radius: 11px; background: var(--workspace-panel);
 }
 .me-shot:hover img { outline: 2px solid var(--accent) }
-.me-data { overflow: auto; height: var(--shot-height); margin-top: 39px; padding-right: 8px }
-.me-data .timing .section { margin-bottom: 6px }
-.me-data .timingItem { padding: 5px 0 }
-.me-data .trackRow { margin-top: 4px }
-.me-data .track { height: 8px; margin-bottom: 1px }
-.me-data .brand :is(th, td) { padding: 7px 5px }
-@media (max-width: 1320px) {
-  .me-media:has(.me-tabs) .me-shot:last-child time { display: none }
-  .me-actions { gap: 6px }
-  .me-actions > :is(button, a) { padding: 0 10px; font-size: 13px }
+.me-shot [role=alert] { min-height: 180px; background: var(--workspace-panel); justify-content: center }
+.me-log { background: var(--workspace-panel); padding: 24px; border-radius: 12px }
+.me-log h2 { font-size: 18px; margin-bottom: 8px }
+.me-log p { color: var(--muted); font-size: 15px }
+.me-log pre { font: 14px/1.65 var(--mono); white-space: pre-wrap; max-height: 46dvh; overflow: auto }
+.me-more, .me-details { border-top: 1px solid var(--line) }
+.me-more summary, .me-details {
+  gap: 16px; min-height: 68px; padding-block: 10px; font-size: 16px; color: var(--ink); font-weight: 520;
 }
-@media (max-width: 1120px) {
-  .me-media:has(.me-tabs) { display: flex; flex-direction: column }
-  .me-tabs { position: static; order: 1; justify-content: space-between; margin-top: 5px }
-  .me-media:has(.me-tabs) .me-shot img { height: calc(var(--shot-height) - 41px) }
-  .me-data { margin-top: 0 }
-  .me-actions a { padding-inline: 0 }
-}
-@media (max-width: 850px) {
-  .map-evidence {
-    --shot-height: clamp(75px, 9.25dvh, 100px);
-    grid-template: auto / minmax(0, 1fr);
-    gap: 6px; padding: 9px 16px 16px;
-    max-height: min(64dvh, calc(100dvh - 135px - var(--bottom-nav, 0px)));
-  }
-  .me-nav button, .me-nav label { height: 40px }
-  .me-summary h2 { font-size: 20px }
-  .me-summary > div { margin-top: 0 }
-  .me-summary p { margin-top: 6px; font-size: 14px }
-  .me-media { grid-area: auto }
-  .me-pair { gap: 10px }
-  .me-shot span { height: 27px; font-size: 12px }
-  .me-shot time { display: none }
-  .me-shot img, .me-media:has(.me-tabs) .me-shot img { height: var(--shot-height); margin-top: 0; border-radius: 6px }
-  .me-tabs { font-size: 12px; margin: 10px 0 -6px; height: 40px }
-  .me-data { height: calc(var(--shot-height) + 27px) }
-  .me-actions { padding-bottom: 0; gap: 10px }
-  .me-actions > :is(button, a) { flex: 1 0 auto; min-height: 44px; font-size: 14px }
-  .me-actions > .me-primary { flex-grow: 2 }
-  .me-actions:has(.me-primary ~ button) a { display: none }
+.me-details span, .me-more summary span { color: var(--muted); font-weight: 420; font-size: 15px; margin-left: auto; max-width: 60% }
+.me-details svg, .me-more summary svg { color: var(--muted) }
+.me-visits, .me-data { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 8px 24px }
+.me-visits { gap: 12px; font-size: 15px; color: var(--muted) }
+.me-visits [aria-current] { color: var(--ink) }
+.me-actions { margin-top: 16px }
+.map-evidence .me-actions .action { background: var(--raised); color: var(--ink); border: 1px solid var(--line); min-height: 40px }
+.map-evidence .me-actions .action:hover { background: var(--hover) }
+.map-drawer[data-expanded=false] .me-result { margin-block: 18px }
+.map-drawer[data-expanded=false] .me-values { gap: 14px }
+.map-drawer[data-expanded=false] .me-values strong { font-size: 25px }
+.map-drawer[data-expanded=false] .me-primary { height: 42px; font-size: 14px; padding-inline: 14px }
+.map-drawer[data-expanded=false] .me-shot span { font-size: 15px; flex-wrap: wrap }
+.map-drawer[data-expanded=false] .me-details, .map-drawer[data-expanded=false] .me-more summary { gap: 10px; min-height: 56px }
+.me-data, .me-log { overflow: auto }
+.me-visits a { padding-block: 6px }
+@media (max-width: 760px) {
+  .map-drawer { position: relative; width: 100%; border: none; min-height: 0 }
+  .map-drawer-head { gap: 6px; padding: 10px 14px; font-size: 14px; flex-wrap: wrap }
+  .map-return { min-height: 44px; font-weight: 550; color: var(--accent) }
+  .map-evidence { padding: 16px max(16px, env(safe-area-inset-right)) 44px max(16px, env(safe-area-inset-left)) }
+  .me-summary > p { font-size: 15px }
+  .me-values { width: 100%; justify-content: start }
+  .me-values div { flex: 1 }
+  .me-visits a { min-height: 44px }
+  .me-details span, .me-more summary span { font-size: 13px; max-width: 45% }
+  .me-log { padding: 16px }
 }

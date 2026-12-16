@@ -3,6 +3,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, CircleCheck, CircleX, Maximize, Minus, Plus, X } from 'lucide-react'
 import { assetUrl } from './source'
+import { usePhone } from './Phone'
 
 export const asset = assetUrl
 
@@ -27,13 +28,36 @@ const Viewer = createContext<OpenViewer>(() => {})
 export const useViewer = () => useContext(Viewer)
 
 export function ViewerProvider({ children }: { children: ReactNode }) {
-  const [gallery, setGallery] = useState<{ items: ViewerItem[]; index: number }>()
+  const phone = usePhone()
+  type Gallery = { items: ViewerItem[]; index: number; token?: string }
+  const [gallery, setGallery] = useState<Gallery>()
+  const previous = useRef<Gallery | undefined>(undefined)
   const open: OpenViewer = (items, index = 0) => {
-    if (items[index]) setGallery({ items, index })
+    if (!items[index]) return
+    const token = phone ? crypto.randomUUID() : undefined
+    const next = { items, index, token }
+    if (token) {
+      // Keep screenshots, including generated canvases, out of browser history.
+      history.pushState({ ...history.state, flowViewer: token }, '', location.href)
+      previous.current = next
+    }
+    setGallery(next)
+  }
+  useLayoutEffect(() => {
+    function restore() {
+      const prior = previous.current
+      if (prior) setGallery(history.state?.flowViewer === prior.token ? prior : undefined)
+    }
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [])
+  function dismiss() {
+    if (gallery?.token && history.state?.flowViewer === gallery.token) history.back()
+    setGallery(undefined)
   }
   return <Viewer.Provider value={open}>
     {children}
-    {gallery && <Lightbox {...gallery} dismiss={() => setGallery(undefined)}/>}
+    {gallery && <Lightbox {...gallery} dismiss={dismiss}/>}
   </Viewer.Provider>
 }
 
@@ -71,6 +95,7 @@ function Filmstrip({ items, position, go }: { items: ViewerItem[]; position: num
 }
 
 function Lightbox({ items, index, dismiss }: { items: ViewerItem[]; index: number; dismiss: () => void }) {
+  const phone = usePhone()
   const modal = useRef<HTMLDialogElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
@@ -217,7 +242,10 @@ function Lightbox({ items, index, dismiss }: { items: ViewerItem[]; index: numbe
       </div>
       <div>
         <button type="button" aria-label="Zoom out" onClick={() => zoomBy(.8)}><Minus size={18}/></button>
-        <button type="button" className="mono" aria-label="Actual size" title="Actual size (1)" onClick={() => setZoom(1)}>{Math.round(scale * 100)}%</button>
+        {!phone && <span className="mono">{Math.round(scale * 100)}%</span>}
+        <button type="button" className="mono" aria-label="Actual size" title="Actual size (1)" onClick={() => setZoom(1)}>
+          {phone ? `${Math.round(scale * 100)}%` : '1:1'}
+        </button>
         <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus size={18}/></button>
         <button type="button" aria-label="Fit screenshot" title="Fit (0)" onClick={() => setZoom(undefined)}><Maximize size={16}/>Fit</button>
       </div>

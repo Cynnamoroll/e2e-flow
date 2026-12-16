@@ -1,0 +1,19 @@
+{
+  "name": "e2e-flow-repair-eve",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.8.0 <25" },
+  "scripts": {
+    "build": "node launch.mjs build gateway",
+    "start": "node launch.mjs start gateway",
+    "build:fixture": "node launch.mjs build fixture",
+    "start:fixture": "node launch.mjs start fixture",
+    "test": "node --test --test-concurrency=1 *.test.mjs"
+  },
+  "dependencies": {
+    "@ai-sdk/gateway": "4.0.167",
+    "eve": "1.14.0",
+    "zod": "4.6.7"
+  }
+}

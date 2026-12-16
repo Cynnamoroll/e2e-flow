@@ -1,86 +1,124 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
-import { isAbsolute, resolve, sep } from 'node:path'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import type { Reporter, Report } from 'e2e'
 import { attemptObservationsSchema, checkpointSchema, nativeApiSchema, runSchema, type Run, type Attempt, type Step } from '../shared/schema.ts'
 import { boardWarning, digest, root, settings, upload, reason } from './upload.ts'
+import { bundleImages, evidenceFile, relativeFile } from './evidence.ts'
 
 type Result = Report['run']['results'][number]
 type RecordAttempt = Result['attempts'][number]
 type Artifact = RecordAttempt['artifacts'][number]
-type Options = Pick<Run, 'project' | 'browser' | 'viewport'> & { sync?: boolean; observations?: boolean }
+type NativeStep = RecordAttempt['steps'][number]
+export type ReporterOptions = Pick<Run, 'project' | 'browser' | 'viewport' | 'branch' | 'commit' | 'job'> &
+  { sync?: boolean; observations?: boolean }
+type LocalOptions = { project?: never; sync?: false; observations?: boolean }
 
-export async function record(report: Report, artifactsRoot: string, options: Options, projectRoot = process.cwd()) {
+function context(value?: string) {
+  return value && value.length <= 1024 && !/[\x00-\x1f\x7f]/.test(value) ? value : undefined
+}
+
+function errorMessage(error: RecordAttempt['error']) {
+  // The runner includes the private test.fail reason in UNEXPECTED_PASS messages.
+  return error?.code === 'UNEXPECTED_PASS' ? 'Test marked test.fail passed unexpectedly' : error?.message.slice(0, 4096)
+}
+
+export async function record(report: Report, artifactsRoot: string, options: ReporterOptions,
+  projectRoot: string | null = process.cwd(), saved = false, outputRoot = root) {
   const source = report.run
   const id = randomUUID()
-  const dir = `${root}/${id}`
+  const dir = `${outputRoot}/${id}`
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const run: Run = {
     version: 1, id, startedAt: source.startedAt, durationMs: source.durationMs ?? 0,
     status: source.status === 'error' ? 'failed' : source.status,
     project: options.project, browser: options.browser, viewport: options.viewport, flows: [],
+    sourceRunId: source.id,
+    branch: context(options.branch ?? process.env.E2E_FLOW_BRANCH ?? source.vcs?.branch),
+    commit: context(options.commit ?? process.env.E2E_FLOW_COMMIT ?? source.vcs?.commit),
+    job: context(options.job ?? process.env.E2E_FLOW_JOB),
   }
-  const stored = new Map<string, string>()
-  async function picture(base: string, path?: string, reference = false) {
-    if (!path || isAbsolute(path) || path.split(/[\\/]/).includes('..')) return
-    try {
-      const rootPath = await realpath(base)
-      const expected = resolve(rootPath, path)
-      const file = await realpath(expected)
-      if (!file.startsWith(rootPath + sep) || (reference && file !== expected)) return
-      if (stored.has(file)) return stored.get(file)
-      const bytes = await readFile(file)
-      if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return
-      const hash = digest(bytes)
-      await writeFile(`${dir}/${hash}.png`, bytes, { mode: 0o600 })
-      stored.set(file, hash)
-      return hash
-    } catch {
-      if (!reference) console.warn('e2e-flow: screenshot unavailable')
-      return
+  const images = bundleImages(dir)
+  const indexes = new Map<readonly Artifact[], Map<string, Artifact | undefined>>()
+  function index(assets: readonly Artifact[]) {
+    let byId = indexes.get(assets)
+    if (!byId) {
+      byId = new Map()
+      for (const asset of assets) {
+        byId.set(asset.id, !byId.has(asset.id) && asset.kind === 'screenshot' ? asset : undefined)
+      }
+      indexes.set(assets, byId)
     }
+    return byId
   }
-  async function convert(result: Result, item: Pick<RecordAttempt, 'steps' | 'status' | 'durationMs' | 'failure' | 'error'>, assets: readonly Artifact[]) {
+  async function convert(result: Result, item: Pick<RecordAttempt, 'id' | 'steps' | 'status' | 'durationMs' | 'failure' | 'error' | 'expectedFailure'>, assets: readonly Artifact[]) {
+    const byId = index(assets)
+    const helpers = new Map<number, NativeStep>()
+    for (const step of item.steps) {
+      if (step.parent !== undefined && step.api === 'app.screenshot' && step.label === 'flow-checkpoint' &&
+          !helpers.has(step.parent)) helpers.set(step.parent, step)
+    }
+    const failure = item.failure?.screenshot
     const attempt: Attempt = {
       status: item.status, durationMs: item.durationMs, steps: [],
-      error: item.error?.message.slice(0, 4096),
-      screenshot: await picture(artifactsRoot, assets.find(a => a.kind === 'screenshot' && a.id === item.failure?.screenshot)?.path),
+      sourceAttemptId: item.id,
+      error: errorMessage(item.error),
+      screenshot: failure ? await images.screenshot(artifactsRoot, byId.get(failure)) : undefined,
     }
+    if (item.expectedFailure) attempt.expectedFailure = true
+    if (failure && !byId.get(failure)) console.warn('e2e-flow: failure screenshot unavailable')
     for (const entry of item.steps) {
       const step: Step = {
         name: (entry.label || entry.api || entry.kind).slice(0, 1024), status: entry.status,
-        durationMs: entry.durationMs, error: entry.error?.message.slice(0, 4096), checkpoints: [],
+        durationMs: entry.durationMs, error: errorMessage(entry.error), checkpoints: [],
       }
       if (entry.index !== undefined) {
         step.native = {
           index: entry.index, parent: entry.parent, kind: entry.kind,
           api: nativeApiSchema.safeParse(entry.api).data,
         }
+        if (entry.id) step.native.id = entry.id
+        // e2e numbers guest sessions by launch order, not stable actor identity.
+        if (entry.actor === undefined || !/^launch-\d+$/.test(entry.actor)) {
+          step.native.contextHash = digest(JSON.stringify([entry.actor ?? null, entry.phase ?? null]))
+        }
+        const location = entry.source
+        if (location?.file && location.file !== 'unknown' && relativeFile(location.file) &&
+            Number.isSafeInteger(location.line) && location.line > 0 && Number.isSafeInteger(location.column) && location.column > 0) {
+          step.native.site = digest(JSON.stringify([location.file, location.line, location.column]))
+        }
       }
       const marker = entry.kind === 'step' && /^flow:([a-f0-9-]{36})$/.exec(entry.label)
-      const ids = marker ? item.steps.filter(s => s.parent === entry.index &&
-        s.api === 'app.screenshot' && s.label === 'flow-checkpoint').flatMap(s => s.artifacts) : entry.artifacts
-      const images = assets.filter(a => ids.includes(a.id) && a.kind === 'screenshot')
+      const owner = marker ? helpers.get(entry.index) : entry
+      const attachments = (owner?.artifacts ?? []).map(id => byId.get(id)).filter((asset): asset is Artifact =>
+        !!asset && (asset.producer?.kind !== 'step' || asset.producer.stepId === owner?.id))
       const matcher = entry.kind === 'assertion' && /^expect\.(?:not\.)?toHaveScreenshot$/.test(entry.api)
       // The runner can attach a diff or expected image first and numbers repeated filenames.
-      const image = matcher ? images.find(a => a.path && (/-actual(?:-\d+)?\.png$/.test(a.path) ||
+      const image = matcher ? attachments.find(a => a.path && (/-actual(?:-\d+)?\.png$/.test(a.path) ||
         (a.path.includes('snapshots/') && entry.error?.message.split('\n').some(line =>
-          line.startsWith('actual: ') && line.endsWith(`/${a.path}`))))) : images[0]
-      step.screenshot = await picture(artifactsRoot, image?.path)
+          line.startsWith('actual: ') && line.endsWith(`/${a.path}`))))) : attachments[0]
+      step.screenshot = await images.screenshot(artifactsRoot, image)
+      if (!image && (entry.api === 'app.screenshot' || (matcher && entry.status === 'failed'))) {
+        console.warn('e2e-flow: no actual screenshot attached')
+      }
       if (step.screenshot) step.screenshotSource = 'actual'
       // A positive matcher keeps its passing reference beside the test, not in the attempt.
-      if (!step.screenshot && entry.kind === 'assertion' && entry.api === 'expect.toHaveScreenshot' && entry.status === 'passed') {
+      if (!saved && projectRoot && !step.screenshot && entry.kind === 'assertion' && entry.api === 'expect.toHaveScreenshot' && entry.status === 'passed') {
         const stem = / vs ([^/\\]+)\.png$/.exec(entry.label)?.[1]
         if (stem && /^[\w.-]+$/.test(result.targetId)) {
-          step.screenshot = await picture(projectRoot,
-            `${result.file}-snapshots/${stem}-${result.targetId}-${process.platform}.png`, true)
+          step.screenshot = await images.reference(projectRoot,
+            `${result.file}-snapshots/${stem}-${result.targetId}-${process.platform}.png`)
           if (step.screenshot) step.screenshotSource = 'project-reference'
         }
       }
       if (marker) {
         step.name = 'Checkpoint'
         try {
-          const data = JSON.parse(await readFile(resolve(projectRoot, `.e2e-flow/probes/${marker[1]}.json`), 'utf8'))
+          if (!projectRoot) throw new Error('Probe data unavailable')
+          const path = resolve(projectRoot, `.e2e-flow/probes/${marker[1]}.json`)
+          const probe = await realpath(path) === path && await evidenceFile(path)
+          if (!probe) throw new Error('Probe data unavailable')
+          const data = JSON.parse(probe.toString())
           const missing = [
             !data.brand && 'no matching brand elements', !data.motion && 'motion probe missing',
             data.truncated && 'sample truncated', !step.screenshot && 'screenshot unavailable',
@@ -113,11 +151,12 @@ export async function record(report: Report, artifactsRoot: string, options: Opt
       for (const item of result.attempts) {
         const attempt = await convert(result, item, item.artifacts)
         // A serial group's engine session cannot be attributed to one report member.
-        if (options.observations === true && source.id && item.id) {
+        if (options.observations === true && projectRoot && source.id && item.id) {
           try {
             const { collectObservations } = await import('./observations.ts')
-            const observations = await collectObservations(projectRoot, item.id, dir, source.id)
+            const observations = await collectObservations(projectRoot, item.id, dir, source.id, images)
             if (observations.length) attempt.observations = attemptObservationsSchema.parse(observations)
+            else if (saved) console.warn('e2e-flow: no matching optional observations')
           } catch {
             console.warn('e2e-flow: optional observations unavailable')
           }
@@ -127,6 +166,7 @@ export async function record(report: Report, artifactsRoot: string, options: Opt
     }
     run.flows.push({
       id: result.id, name: (result.titlePath.join(' → ') || result.file).slice(0, 1024),
+      testId: result.testId, targetId: result.targetId,
       status: result.status, attempts,
     })
   }
@@ -134,24 +174,39 @@ export async function record(report: Report, artifactsRoot: string, options: Opt
   return { dir, run }
 }
 
-export function flowReporter(options: Options): Reporter {
+export function flowReporter(options: ReporterOptions | LocalOptions = {}): Reporter {
   return {
     name: 'e2e-flow',
     async onRunFinished({ report, artifactsRoot, projectRoot }, signal) {
       let bundle
-      try { bundle = await record(report, artifactsRoot, options, projectRoot) }
+      const local = options.project === undefined
+      try {
+        bundle = await record(report, artifactsRoot, local
+          ? { project: report.run.project.id, observations: options.observations }
+          : options, projectRoot)
+      }
       catch {
         console.error('e2e-flow: recording failed; retain original report and artifacts')
         return
       }
       console.error(`e2e-flow: saved ${bundle.dir}`)
-      if (options.sync === false) return
+      if (local || options.sync === false) {
+        const path = resolve(bundle.dir)
+        if (/[\x00-\x1f\x7f]/.test(path)) {
+          console.error('e2e-flow: From the dashboard, run npm run review -- --bundle /absolute/path/to/the/saved/bundle')
+        } else {
+          console.error(`e2e-flow: From the dashboard, run npm run review -- --bundle '${path.replaceAll("'", "'\\''")}'`)
+        }
+        return
+      }
+      const command = import.meta.url.endsWith('.js') ? 'e2e-flow retry' : 'node --import tsx extension/retry.ts'
       try {
-        const { boardPending } = await upload(bundle.dir, await settings(), signal)
-        if (boardPending) console.warn(`e2e-flow: ${boardWarning(bundle.run.id)}`)
+        const { boardPending, url } = await upload(bundle.dir, await settings(), signal, bundle.run.id)
+        if (url) console.error(`e2e-flow: Run: ${url}`)
+        if (boardPending) console.warn(`e2e-flow: ${boardWarning(bundle.run.id, command)}`)
         else console.error(`e2e-flow: uploaded ${bundle.run.id}`)
       } catch (error) {
-        console.error(`e2e-flow: sync failed (${reason(error)}); retry: node --import tsx extension/retry.ts ${bundle.run.id}`)
+        console.error(`e2e-flow: sync failed (${reason(error)}); retry: ${command} ${bundle.run.id}`)
       }
     },
   }

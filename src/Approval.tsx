@@ -8,6 +8,8 @@ type Props = {
   refresh: () => Promise<void>
 }
 
+export const approvalUnavailable = 'Baseline approval requires a recorded browser and viewport.'
+
 export default function Approval({ runId, baselineId, busy, refresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [saving, setSaving] = useState(false)
@@ -21,6 +23,7 @@ export default function Approval({ runId, baselineId, busy, refresh }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ runId }),
       })
+      if (response.status === 422) return setError(approvalUnavailable)
       if (!response.ok) throw Error()
       dialog.current?.close()
       await refresh()

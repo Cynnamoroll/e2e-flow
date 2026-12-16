@@ -1,9 +1,9 @@
-import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, unlink, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { defineEngine, type OperationContext } from 'e2e/engine'
 import { surfaceOf, type Browser, type WebEngine, type WebFixtures } from '@e2e-dev/web'
 import { digest } from './upload.ts'
+import { bundleImages, png } from './evidence.ts'
 
 type Web = WebEngine<'web', 'attempt'>
 type Options = { enabled: boolean; allowedOrigins: readonly string[] }
@@ -30,18 +30,6 @@ async function spool(projectRoot: string, runId: string, attemptId: string, crea
     if (!(await lstat(dir)).isDirectory()) throw new Error('Invalid observation directory')
   }
   return dir
-}
-
-async function png(path: string) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  try {
-    const info = await file.stat()
-    if (!info.isFile() || info.nlink !== 1 || info.size > 4_000_000) return
-    const bytes = await file.readFile()
-    if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return bytes
-  } finally {
-    await file.close()
-  }
 }
 
 export function observeWeb(engine: Web, options?: Options): Web {
@@ -147,7 +135,8 @@ export function observeWeb(engine: Web, options?: Options): Web {
   })
 }
 
-export async function collectObservations(projectRoot: string, attemptId: string, dir: string, runId: string): Promise<Observation[]> {
+export async function collectObservations(projectRoot: string, attemptId: string, dir: string, runId: string,
+  images = bundleImages(dir)): Promise<Observation[]> {
   if (!runId || !attemptId) return []
   const folder = await spool(projectRoot, runId, attemptId, false).catch(() => undefined)
   if (!folder) return []
@@ -166,11 +155,7 @@ export async function collectObservations(projectRoot: string, attemptId: string
         const bytes = await png(join(folder, name))
         const screenshot = value.slice(0, -4)
         if (!bytes || digest(bytes) !== screenshot) throw new Error(unavailable)
-        await writeFile(join(dir, value), bytes, { mode: 0o600, flag: 'wx' }).catch(async error => {
-          if (error.code !== 'EEXIST') throw error
-          const prior = await png(join(dir, value))
-          if (!prior?.equals(bytes)) throw error
-        })
+        await images.retain(bytes, screenshot)
         rows.push({ action, screenshot })
       } catch {
         rows.push({ action, error: unavailable })

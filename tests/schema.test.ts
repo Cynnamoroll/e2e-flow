@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { attemptSchema, checkpointSchema, runSchema, stepSchema } from '../shared/schema.js'
+import { attemptSchema, checkpointSchema, runSchema, stepSchema } from '../shared/schema.ts'
 
 test('native metadata allows source indices and API identifiers, not raw parameters or forward parents', () => {
   const native = { index: 5, parent: 0, kind: 'assertion', api: 'expect.toHaveText' }
@@ -47,10 +47,11 @@ test('version 1 keeps legacy, action-only, and explicitly tagged captures distin
 })
 
 test('screen IDs are bounded explicit slugs, never URLs or inferred names', () => {
-  for (const screenId of ['a', 'cart-2', 'a'.repeat(64)]) {
+  for (const screenId of ['a', 'cart-2', 'a'.repeat(64), 'checkout/receipt', 'settings/brand-theme', 'shop/checkout/cart-2']) {
     assert.equal(checkpointSchema.parse({ name: 'Cart', screenId }).screenId, screenId)
   }
-  for (const screenId of ['', 'Cart', 'a b', 'a--b', 'a-', 'a'.repeat(65), '/cart', 'shop.test', 'https://shop.test/cart']) {
+  for (const screenId of ['', 'Cart', 'a b', 'a--b', 'a-', 'a'.repeat(65), '/cart', 'cart/', 'checkout//receipt',
+    'settings/Brand', 'cart/2', 'cart/../receipt', 'settings/a b', 'shop.test', 'https://shop.test/cart']) {
     assert.equal(checkpointSchema.safeParse({ name: 'Cart', screenId }).success, false)
   }
 })

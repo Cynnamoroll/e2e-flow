@@ -79,3 +79,22 @@ html:has(.viewer[open]) { overflow: hidden }
 @media (max-width: 350px) {
   .viewer footer { flex-wrap: wrap; justify-content: center }
 }
+@media (max-width: 760px) {
+  .viewer[open] { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right) }
+  .viewer[open] button { min-width: 44px; min-height: 44px }
+  .viewer[open] header { align-content: start; max-height: 35dvh; overflow-y: auto; gap: 5px }
+  .viewer[open] .viewer-context { flex-basis: calc(100% - 52px) }
+  .viewer[open] .viewer-path { flex-wrap: wrap }
+  .viewer[open] .viewer-path :is(span[title], strong) { white-space: normal; max-width: 100%; overflow-wrap: anywhere }
+  .viewer[open] .viewer-state { flex-wrap: wrap }
+  .viewer[open] .viewer-state small { white-space: normal; overflow-wrap: anywhere }
+  .viewer[open] .viewer-compare { order: 2; max-width: 100%; flex-wrap: wrap }
+  .viewer[open] .viewer-failure { order: 3; max-height: none; font-size: 12px }
+  .viewer[open] footer { flex-wrap: wrap; row-gap: 6px; justify-content: space-around }
+  .viewer[open] footer button { padding-inline: 6px }
+  .viewer[open] .viewer-strip button { padding: 4px }
+}
+@media (max-height: 540px) and (max-width: 760px) {
+  .viewer[open] .viewer-strip { display: none }
+  .viewer[open] { grid-template-rows: auto minmax(0, 1fr) auto }
+}

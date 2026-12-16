@@ -9,7 +9,8 @@ import { startLocal } from './start.mjs'
 
 process.env.NEXT_TELEMETRY_DISABLED = '1'
 const pages = JSON.parse(await readFile('.next/server/pages-manifest.json', 'utf8'))
-const routes = ['/api/asset', '/api/baseline', '/api/board', '/api/export', '/api/runs']
+const routes = ['/api/asset', '/api/baseline', '/api/board', '/api/export',
+  '/api/p/[project]/[...path]', '/api/runs', '/api/session']
 assert.deepEqual(Object.keys(pages).filter(path => path.startsWith('/api/')).sort(), routes)
 
 const root = await mkdtemp(join(tmpdir(), 'next-flow-'))
@@ -34,6 +35,12 @@ try {
     method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(data),
   })
   assert.equal((await get('/')).status, 200)
+  assert.equal((await fetch(`${origin}/api/p/alpha`, { redirect: 'error', signal: AbortSignal.timeout(15000) })).status, 404)
+  for (const path of ['/api/session', '/api/p/alpha/runs', '/api/p/alpha/board', '/api/p/alpha/asset']) {
+    assert.equal((await get(path)).status, 404)
+    assert.equal((await post(path, {})).status, 404)
+  }
+  console.log('PASS: team session and project routes unavailable in legacy mode')
   for (const name of ['forwarded', 'x-forwarded-proto', 'x-forwarded-for', 'x-forwarded-host', 'x-real-ip']) {
     assert.equal((await get('/api/runs', { headers: { [name]: 'localhost' } })).status, 403)
   }
@@ -50,6 +57,7 @@ try {
   const result = { durationMs: 25, status: 'passed' }
   const run = {
     version: 1, id: 'synthetic-approval', project: 'Synthetic shop', startedAt: '2026-01-01T00:00:00Z', ...result,
+    browser: 'chromium', viewport: { width: 900, height: 600 },
     flows: [{ id: 'checkout', name: 'Checkout', status: 'passed', attempts: [{
       ...result, steps: [{ ...result, name: 'Confirm', checkpoints: [{
         name: 'Résumé', screenId: 'receipt', action: 'Confirm', screenshot: hash,

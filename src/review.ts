@@ -1,4 +1,5 @@
-import type { Checkpoint, Motion, Run, Status } from '../shared/schema'
+import type { Attempt, Checkpoint, Motion, Run, Status } from '../shared/schema'
+import { hasComparisonScope } from '../shared/scope.ts'
 
 type Observation = {
   key: string
@@ -11,6 +12,7 @@ type Observation = {
   status: string
   passed: boolean
   failure?: string
+  assertionIndex?: number
   capture?: Checkpoint
   helperScreenId?: string
   screenshot?: string
@@ -19,6 +21,40 @@ type Observation = {
 
 function failure(status: Status, error?: string) {
   return error || (['failed', 'timed-out', 'blocked', 'cancelled', 'interrupted'].includes(status) ? status : undefined)
+}
+
+// Native parent IDs restart on each attempt and are not flattened review indices.
+// Only unambiguous, empty test.step wrappers defer to a diagnostic in their own subtree.
+function linkAssertions(rows: Observation[], start: number, attempt: Attempt) {
+  const positions = new Map<number, number>()
+  const assertions: number[] = []
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i]
+    const step = attempt.steps[row.stepIndex!]
+    const native = step.native
+    if (!native) continue
+    if (i === start || row.stepIndex !== rows[i - 1].stepIndex)
+      positions.set(native.index, positions.has(native.index) ? -1 : i)
+    if (row.failure && (native.kind === 'assertion' || native.api === 'agent.assert') &&
+      (row.screenshot || step.error?.trim() && step.error.trim() !== step.status)) assertions.push(i)
+  }
+  for (const i of assertions) {
+    const child = attempt.steps[rows[i].stepIndex!].native!
+    if (positions.get(child.index) === -1) continue
+    let parent = child.parent
+    let limit = i
+    while (parent !== undefined) {
+      const position = positions.get(parent)
+      if (position === undefined || position < 0 || position >= limit) break
+      const row = rows[position]
+      const step = attempt.steps[row.stepIndex!]
+      if (step.native?.kind !== 'step' || row.assertionIndex !== undefined || row.failure !== 'failed' ||
+          row.capture || row.screenshot || step.checkpoints.length) break
+      row.assertionIndex = i
+      limit = position
+      parent = step.native.parent
+    }
+  }
 }
 
 // Match repeated names by occurrence within their parent, not by absolute position.
@@ -41,6 +77,7 @@ function observations(run: Run, attempted?: Set<string>) {
       status: flow.status, passed: flow.status === 'passed', failure: failure(flow.status),
     })
     flow.attempts.forEach((attempt, index) => {
+      const start = rows.length
       const group = flow.attempts.length > 1 ? `${flow.name} · Attempt ${index + 1}` : flow.name
       const attemptKey = JSON.stringify([id, index])
       if (attempt.status !== 'skipped') attempted?.add(attemptKey)
@@ -79,6 +116,7 @@ function observations(run: Run, attempted?: Set<string>) {
           })
         })
       }
+      if (attempted && attempt.status !== 'passed') linkAssertions(rows, start, attempt)
       const missingFailure = failure(attempt.status, attempt.error) && !attempt.steps.some(s => failure(s.status, s.error))
       if (!attempt.steps.length || attempt.screenshot || missingFailure) rows.push({
         flowIndex, attemptIndex: index,
@@ -112,6 +150,7 @@ function incompatible(run: Run, baseline?: Run) {
   if (!baseline) return 'No approved baseline. Showing current observations.'
   if (baseline.id === run.id) return 'Approved reference run. Showing recorded observations.'
   if (run.project !== baseline.project) return 'Different project. Comparison unavailable.'
+  if (!hasComparisonScope(run) || !hasComparisonScope(baseline)) return 'Browser or viewport not recorded. Comparison unavailable.'
   if (run.browser !== baseline.browser) return 'Browser mismatch. Comparison unavailable.'
   if (run.viewport?.width !== baseline.viewport?.width || run.viewport?.height !== baseline.viewport?.height)
     return 'Viewport mismatch. Comparison unavailable.'
@@ -123,6 +162,10 @@ export function reviewRun(run: Run, baseline?: Run) {
   const references = new Map(approved.map(row => [row.key, row]))
   const attempted = new Set<string>()
   const entries = observations(run, attempted).map(row => {
+    // A test.fail attempt can pass precisely because its assertion failed. Keep the
+    // assertion on its original row without treating it as unresolved evidence.
+    const attempt = row.attemptIndex === undefined ? undefined : run.flows[row.flowIndex].attempts[row.attemptIndex]
+    const expectedPass = attempt?.expectedFailure === true && attempt.status === 'passed'
     const match = references.get(row.key)
     references.delete(row.key)
     const approvedScreen = match?.capture?.screenId ?? match?.helperScreenId
@@ -165,7 +208,12 @@ export function reviewRun(run: Run, baseline?: Run) {
     const note = [comparison, currentNote, approvedNote,
       a?.error && `Approved evidence: ${a.error}`, b?.error && `Current evidence: ${b.error}`]
       .filter(Boolean).join(' ')
-    return { ...row, before, approvedLabel, after: row.screenshot, motion, brand, compare: !!reference, changes, note }
+    return {
+      ...row, before, approvedLabel, after: row.screenshot, motion, brand, compare: !!reference, changes, note,
+      expectedPass, expectedError: expectedPass ? row.failure : undefined,
+      failure: expectedPass ? undefined : row.failure,
+      status: expectedPass ? `Attempt passed (expected failure) · ${row.status}` : row.status,
+    }
   })
   // A selected subset of flows or a run with fewer retries has no corresponding attempt to compare.
   const missing = approved.flatMap((row, index) =>
@@ -190,7 +238,13 @@ export function failureIndices(entries: Entry[], indices: Iterable<number> = ent
       group.push(index)
     }
   }
-  return [...mapped, ...unmapped]
+  const pending = new Set(unmapped)
+  for (const index of unmapped) {
+    const assertion = entries[index].assertionIndex
+    if (assertion !== undefined && pending.delete(assertion)) mapped.push(assertion)
+    if (pending.delete(index)) mapped.push(index)
+  }
+  return mapped
 }
 
 export function precedingCheckpoint(entries: Entry[], index: number) {
@@ -204,7 +258,7 @@ export function precedingCheckpoint(entries: Entry[], index: number) {
 }
 
 export function isDistinctChange(entry: Entry, index: number, steps: Entry[]) {
-  if (!entry.changes.length) return false
+  if (entry.expectedPass || !entry.changes.length) return false
   // The runner reports the checkpoint's screenshot again as a child step.
   if (entry.title === 'flow-checkpoint' && entry.passed && !entry.failure && !entry.capture) {
     const parent = steps[precedingCheckpoint(steps, index)]

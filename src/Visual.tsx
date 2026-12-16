@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Expand } from 'lucide-react'
+import { Expand, SquareSplitHorizontal } from 'lucide-react'
+import { usePhone } from './Phone'
 import { asset, useViewer, type ViewerItem } from './Viewer'
 import type { Run } from '../shared/schema'
 import type { Entry } from './review'
@@ -74,7 +75,7 @@ export async function drawDiff(surface: HTMLCanvasElement, before: string, after
     }))
     const { width, height } = current
     if (width !== approved.width || height !== approved.height) {
-      return `Incompatible dimensions: ${approved.width} × ${approved.height} vs ${width} × ${height}. Use Compare.`
+      return `Incompatible dimensions: ${approved.width} × ${approved.height} vs ${width} × ${height}.`
     }
     surface.width = width
     surface.height = height
@@ -140,9 +141,75 @@ function Highlight({ before, after, gallery }: { before: string; after: string; 
   </figure>
 }
 
+export function OpenDiff({ gallery, before, after, phone, label = 'Highlight Diff' }: {
+  gallery: ReturnType<typeof journeyGallery>; before: string; after: string; phone?: boolean; label?: string
+}) {
+  const open = useViewer()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function compare(button: HTMLButtonElement) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    const canvas = document.createElement('canvas')
+    canvas.width = 0
+    const summary = await drawDiff(canvas, before, after)
+    if (!button.isConnected) return
+    setBusy(false)
+    if (!canvas.width) return setError(summary)
+    const { items, index } = diffGallery(gallery, canvas, summary)
+    open(items, index)
+  }
+  return <>
+    <button className={phone ? 'phone-compare' : 'me-primary'} aria-haspopup="dialog" aria-busy={busy}
+      onClick={e => compare(e.currentTarget)}>
+      <SquareSplitHorizontal size={17}/>{busy ? 'Comparing…' : label}
+    </button>
+    {error && <span role="alert">{error}</span>}
+  </>
+}
+
+export function PhoneCapture({ run, entries, index, approved, onSwap }: Selection & {
+  approved?: boolean; onSwap?: (approved: boolean) => void
+}) {
+  const [reference, setReference] = useState(false)
+  const [missing, setMissing] = useState<string[]>([])
+  const open = useViewer()
+  const entry = entries[index]
+  const { before, after, approvedLabel } = entry
+  if (!before && !after) return <p className="phone-missing">
+    {entry.referenceImage ? 'No verified current screenshot.' : 'No screenshot recorded for this step.'}
+  </p>
+  const gallery = journeyGallery({ run, entries, index })
+  const useReference = !!before && (!after || (approved ?? reference))
+  const position = useReference ? gallery.first : gallery.first + gallery.count - 1
+  const item = gallery.items[position]
+  const swap = onSwap ?? setReference
+  const source = useReference ? approvedLabel || 'Approved' : 'Current'
+  return <div className="phone-capture">
+    {before && after ? <div className="phone-toggle" role="group" aria-label="Screenshot">
+      <button aria-pressed={!useReference} onClick={() => swap(false)}>Current</button>
+      <button aria-pressed={useReference} onClick={() => swap(true)}>{approvedLabel || 'Approved'}</button>
+    </div> : <p className="phone-missing">{source}
+      {!after ? ' · No current screenshot recorded.' : !entry.note && ' · No approved screenshot recorded for this step.'}
+    </p>}
+    {missing.includes(item.hash) ? <p className="phone-missing" role="alert">{source} screenshot unavailable.</p> :
+      <button className="phone-frame" aria-label={`View ${source}`} aria-haspopup="dialog"
+        onClick={() => open(gallery.items, position)}>
+        <img key={item.hash} src={asset(item.hash)} alt={`${source} screenshot`}
+          onError={() => setMissing(list => [...list, item.hash])}/>
+        <Expand size={17} aria-hidden/>
+      </button>}
+    {before && after && !missing.length && <OpenDiff phone before={before} after={after} gallery={gallery}
+      label={onSwap ? 'Highlight Diff' : 'Compare'}/>}
+  </div>
+}
+
 export default function Visual(selection: Selection) {
   const [diff, setDiff] = useState(false)
+  const phone = usePhone()
   const { before, after, referenceImage, approvedLabel } = selection.entries[selection.index]
+  if (phone) return <PhoneCapture {...selection}/>
   if (!after && !before) return <p className="empty">
     {referenceImage ? 'No verified current screenshot.' : 'No screenshots recorded for this step.'}
   </p>

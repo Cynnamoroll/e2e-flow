@@ -41,6 +41,7 @@ test('private run history follows new uploads without interrupting inspection', 
       headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.E2E_FLOW_UPLOAD_TOKEN}` },
       body: JSON.stringify({
         version: 1, id: `live-${n}`, project: 'Shop', startedAt: new Date(Date.UTC(2026, 0, n)).toISOString(), ...passed,
+        browser: 'chromium', viewport: { width: 900, height: 600 },
         flows: [{ id: 'checkout', name: 'Checkout', status: 'passed', attempts: [{
           ...passed, steps: [{ ...passed, name, checkpoints: [{ name, screenId: 'receipt' }] }],
         }] }],
@@ -75,6 +76,10 @@ test('private run history follows new uploads without interrupting inspection', 
   await selected(2)
   assert.equal(await latest.count(), 0)
 
+  const information = page.getByText('Run information', { exact: true })
+  await information.click()
+  await page.getByRole('button', { name: 'Approve as baseline' }).waitFor()
+  await information.click()
   await page.getByRole('link', { name: /Receipt 2/ }).click()
   await page.getByRole('link', { name: 'Brand' }).click()
   const inspection = page.url()
@@ -95,7 +100,10 @@ test('private run history follows new uploads without interrupting inspection', 
   await latest.waitFor({ state: 'hidden' })
 
   await page.getByRole('link', { name: 'Map', exact: true }).click()
-  await page.getByLabel('Filter by flow').waitFor()
+  const canvas = page.getByRole('region', { name: 'Screen graph' })
+  const drawer = page.getByRole('complementary', { name: 'Screen details' })
+  await canvas.waitFor()
+  assert.equal(await drawer.count(), 0)
   await visibility('hidden')
   const before = reads
   await upload(4)
@@ -109,23 +117,31 @@ test('private run history follows new uploads without interrupting inspection', 
   await selected(5)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: 'View all paths' }).click()
-  await page.locator('.map-node').filter({ hasText: 'Receipt 5' }).click()
-  const details = page.getByRole('complementary', { name: 'Screen details' })
-  await details.waitFor()
+  await page.locator('.map-view[data-phone-location]').waitFor()
+  await canvas.locator('.map-node').filter({ hasText: 'Receipt 5' }).click()
+  await drawer.getByRole('link', { name: 'Back to map' }).waitFor()
+  await drawer.getByRole('link', { name: 'Step details' }).waitFor()
   const screen = page.url()
+  const visit = new URLSearchParams(new URL(screen).hash.split('?')[1])
+  assert.equal(visit.get('run'), 'live-5')
+  assert.equal(visit.get('node'), 'receipt')
+  assert.equal(visit.get('visit'), '0')
   await upload(6)
   await poll()
   await latest.waitFor()
   assert.equal(page.url(), screen)
   assert.equal(await run.inputValue(), 'live-5')
-  assert(await details.getByRole('heading', { name: 'Receipt 5' }).isVisible())
+  assert(await drawer.getByRole('heading', { name: 'Checkout' }).isVisible())
+  assert(await drawer.getByText(/Receipt 5 · Step 1 · Attempt 1/).isVisible())
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.deepEqual(await page.evaluate(() =>
     getComputedStyle(document.documentElement).colorScheme.split(' ').sort()), ['dark', 'only'])
   await latest.click()
+  await drawer.waitFor({ state: 'hidden' })
+  await canvas.waitFor()
   await selected(6)
   await page.getByRole('link', { name: 'Runs', exact: true }).click()
+  await information.click()
   await page.getByRole('button', { name: 'Approve as baseline' }).click()
   const approval = page.getByRole('dialog')
   await approval.getByText('live-6', { exact: true }).waitFor()
@@ -134,9 +150,19 @@ test('private run history follows new uploads without interrupting inspection', 
   await run.locator('option[value="live-7"]').waitFor({ state: 'attached' })
   assert(await approval.getByText('live-6', { exact: true }).isVisible())
   await approval.getByRole('button', { name: 'Cancel' }).click()
-  await selected(6)
+  async function selectedPhoneStep(n: number) {
+    const step = page.locator(`a[aria-current=step][href="#runs?run=live-${n}&step=0"]`)
+    await step.waitFor()
+    assert.equal((await step.innerText()).split('\n')[0], `Receipt ${n}`)
+    assert.equal(await run.inputValue(), `live-${n}`)
+    assert(await step.evaluate(el => {
+      const { left, top, width, height } = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+    }))
+  }
+  await selectedPhoneStep(6)
   await latest.click()
-  await selected(7)
+  await selectedPhoneStep(7)
   assert.equal(documents, 1, 'the original tab never reloaded')
   assert.deepEqual(errors, [])
 

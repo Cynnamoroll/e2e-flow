@@ -1,9 +1,9 @@
-import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, readFile } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute } from 'node:path'
 import { parseEnv } from 'node:util'
-import { runSchema, type Run } from '../shared/schema.ts'
+import { runIdSchema, runSchema, type Run } from '../shared/schema.ts'
 import { uploadLifetimeSeconds, uploadMessage } from '../shared/upload-signature.ts'
 
 export const digest = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
@@ -52,22 +52,65 @@ export function hashes(run: Run) {
   return set
 }
 
-export async function upload(dir: string, env: Record<string, string | undefined>, signal: AbortSignal) {
+type Delivery = { boardPending: boolean; url?: string }
+const batchSize = 100
+
+async function receipt(dir: string, runId: string, result?: Delivery) {
+  const status = !result ? 'failed' : result.boardPending ? 'pending' : 'uploaded'
+  const temporary = `${dir}/.delivery-${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, JSON.stringify({ runId, status, url: result?.url }), { mode: 0o600, flag: 'wx' })
+    await rename(temporary, `${dir}/delivery.json`)
+  } catch (error) {
+    await unlink(temporary).catch(() => {})
+    throw error
+  }
+}
+
+export async function upload(dir: string, env: Record<string, string | undefined>, signal: AbortSignal, expectedId?: string): Promise<Delivery> {
+  let runId = expectedId
+  let result: Delivery | undefined
+  try {
+    const body = await readFile(`${dir}/run.json`)
+    const run = runSchema.parse(JSON.parse(body.toString()))
+    runId ??= run.id
+    if (run.id !== runId) throw new UploadError('bundle run ID mismatch')
+    result = await deliver(dir, env, signal, body, run)
+    return result
+  } finally {
+    if (env.E2E_FLOW_PROJECT !== undefined) {
+      const id = runIdSchema.safeParse(runId ?? basename(dir)).data
+      if (id) await receipt(dir, id, result)
+    }
+  }
+}
+
+async function deliver(dir: string, env: Record<string, string | undefined>, signal: AbortSignal, body: Buffer, run: Run): Promise<Delivery> {
   const url = new URL(env.E2E_FLOW_URL || '')
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
   if (url.href !== `${url.origin}/` || (url.protocol !== 'https:' && !(local && url.protocol === 'http:')))
     throw new UploadError('use an HTTPS origin or loopback HTTP')
+  const project = env.E2E_FLOW_PROJECT
   const token = env.E2E_FLOW_UPLOAD_TOKEN
   const keyFile = env.E2E_FLOW_UPLOAD_PRIVATE_KEY_FILE
+  if (project !== undefined) {
+    if (!/^[a-z][a-z0-9-]{0,47}$/.test(project)) throw new UploadError('invalid team project')
+    if (run.project !== project) throw new UploadError('bundle project mismatch')
+    if (url.protocol !== 'https:' || (env.E2E_FLOW_URL !== url.origin && env.E2E_FLOW_URL !== `${url.origin}/`))
+      throw new UploadError('team uploads require an HTTPS origin')
+    if (!keyFile) throw new UploadError('team signing key required')
+  }
   if (keyFile !== undefined && env.E2E_FLOW_TRUSTED_HOST !== url.host) throw new UploadError('trusted host mismatch')
   const signRequest = keyFile === undefined ? undefined : await signer(keyFile)
   if (!signRequest && !token) throw new UploadError('upload token missing')
   const headers: Record<string, string> = {}
-  if (!local && url.protocol === 'https:' && env.VERCEL_AUTOMATION_BYPASS_SECRET) {
+  if (project === undefined && !local && url.protocol === 'https:' && env.VERCEL_AUTOMATION_BYPASS_SECRET) {
     if (env.E2E_FLOW_TRUSTED_HOST !== url.host) throw new UploadError('trusted host mismatch')
     headers['x-vercel-protection-bypass'] = env.VERCEL_AUTOMATION_BYPASS_SECRET
   }
-  async function send(path: string, bytes: Buffer, mime: string) {
+  const prefix = project === undefined ? '/api' : `/api/p/${project}`
+  async function send(endpoint: string, bytes: Buffer, mime: string) {
+    const path = prefix + endpoint
     if (bytes.length > 4_000_000) throw new UploadError('413: exceeds 4,000,000 bytes')
     const authorization = signRequest ? signRequest(url.origin, path, bytes) : `Bearer ${token}`
     // Preserve the exact signed JSON bytes through Vercel's request parser.
@@ -82,21 +125,34 @@ export async function upload(dir: string, env: Record<string, string | undefined
     }
     return response.json()
   }
-  const body = await readFile(`${dir}/run.json`)
-  const run = runSchema.parse(JSON.parse(body.toString()))
-  for (const hash of hashes(run)) {
-    const bytes = await readFile(`${dir}/${hash}.png`)
-    if (digest(bytes) !== hash) throw new UploadError('PNG digest mismatch')
-    const result = await send(`/api/asset?hash=${hash}`, bytes, 'application/octet-stream')
-    if (result.hash !== hash) throw new UploadError('unexpected asset response')
+  if (body.length > 4_000_000) throw new UploadError('413: exceeds 4,000,000 bytes')
+  const assets = [...hashes(run)]
+  for (let start = 0; start < assets.length; start += batchSize) {
+    const batch = assets.slice(start, start + batchSize)
+    let needed = batch
+    if (project !== undefined) {
+      const response = await send('/assets/missing', Buffer.from(JSON.stringify({ hashes: batch })), 'application/json')
+      const missing: unknown = response?.missing
+      if (!Array.isArray(missing) || missing.length > batch.length || new Set(missing).size !== missing.length ||
+        missing.some(hash => !batch.includes(hash))) throw new UploadError('unexpected missing asset response')
+      needed = missing
+    }
+    for (const hash of needed) {
+      const bytes = await readFile(`${dir}/${hash}.png`)
+      if (digest(bytes) !== hash) throw new UploadError('PNG digest mismatch')
+      const result = await send(`/asset?hash=${hash}`, bytes, 'application/octet-stream')
+      if (result.hash !== hash) throw new UploadError('unexpected asset response')
+    }
   }
-  const result = await send('/api/runs', body, 'application/json')
+  const result = await send('/runs', body, 'application/json')
   if (result.runId !== run.id) throw new UploadError('unexpected run response')
-  return { boardPending: result.boardPending === true }
+  const boardPending = result.boardPending === true
+  if (project === undefined) return { boardPending }
+  return { boardPending, url: `${url.origin}/p/${project}#runs?run=${run.id}` }
 }
 
-export function boardWarning(id: string) {
-  return `Run uploaded. Board bugs pending; retry: node --import tsx extension/retry.ts ${id}`
+export function boardWarning(id: string, command = 'node --import tsx extension/retry.ts') {
+  return `Run uploaded. Board bugs pending; retry: ${command} ${id}`
 }
 
 export function reason(error: unknown) {

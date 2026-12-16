@@ -1,12 +1,18 @@
 import type { Issue } from '../shared/board'
 import type { Entry } from './review'
 
-export function failureSummary(error: string) {
+export function failureValues(error: string) {
   const message = error.trim()
   if (message.startsWith('expect.toHaveText failed')) {
     const text = /expected:\s*text "([^"\n]+)"\s+observed:\s*text "([^"\n]+)" \(match count 1\)/.exec(message)
-    if (text) return `Expected ${text[1]}, saw ${text[2]}`
+    if (text) return { expected: text[1], observed: text[2] }
   }
+}
+
+export function failureSummary(error: string) {
+  const message = error.trim()
+  const values = failureValues(message)
+  if (values) return `Expected ${values.expected}, saw ${values.observed}`
   if (message.startsWith('expect.toHaveScreenshot failed')) {
     const pixels = /(\d+) pixels \([^)]+\) differ from /.exec(message)
     if (pixels) return `${Number(pixels[1]).toLocaleString('en-US')} pixels differ`

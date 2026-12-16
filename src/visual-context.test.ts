@@ -18,6 +18,7 @@ function fixture(id: string) {
   const attempt = { ...data, steps: [capture('Prior', cart)] }
   return runSchema.parse({
     id, version: 1, project: 'Paper', status, startedAt: '2026-12-13T00:00:00Z', durationMs: 20,
+    browser: 'chromium', viewport: { width: 900, height: 600 },
     flows: [
       { id: 'browse', name: 'Browse', status: 'passed', attempts: [attempt] },
       { id: 'checkout', name: 'Checkout', status, attempts: [attempt, { status, durationMs: 16, steps: [

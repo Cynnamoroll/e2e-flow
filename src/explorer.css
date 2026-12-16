@@ -129,7 +129,94 @@
   .step-review .switch button { padding-inline: 6px }
   .step-review .failure-pager button { width: 36px; height: 36px }
 }
-@media (max-width: 880px) {
+@media (min-width: 761px) {
+  .content:has(> .run-overview) {
+    display: grid; height: calc(100dvh - var(--top-nav)); padding: 0; max-width: none;
+    grid-template-columns: var(--workspace-rail) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(132px, 1fr);
+  }
+  .content:has(> .run-overview) > .message { grid-area: 1 / 1 / 2 / -1 }
+  .run-overview {
+    grid-area: 2 / 1; margin: 0; padding: 26px 20px 0; display: block; max-height: 40dvh; overflow: auto;
+    background: var(--workspace-panel); border-right: 1px solid var(--line); scrollbar-width: thin;
+  }
+  .run-overview .run-label { font-size: 25px; letter-spacing: -.75px; flex-basis: 100% }
+  .run-overview select {
+    order: 1; flex: 1 0 100%; width: 100%; min-height: 42px; font-size: 14px; padding-inline: 9px;
+    border-radius: 9px; background: transparent; border: 1px solid var(--line);
+  }
+  .run-overview select:hover { border-color: var(--outline) }
+  .run-overview .badge { background: transparent; font-size: 14px; font-weight: 570; padding: 0 }
+  .run-overview .muted { font-size: 14px }
+  .run-overview .row { gap: 12px 14px }
+  .run-overview .phone-run-info { padding: 0; margin-top: 5px }
+  .run-overview .phone-run-info > summary { padding-block: 10px; font-size: 15px; font-weight: 530; color: var(--accent) }
+  .run-overview .phone-run-info > .row { gap: 10px; margin-block: 12px }
+  .run-overview .phone-run-info .meta { margin-inline: 0; font-size: 13px }
+  .run-overview .phone-run-info .reference { font-size: 14px; min-height: 32px; color: var(--accent) }
+  .run-overview .action { min-height: 40px; font-size: 14px }
+  .run-review { display: contents }
+  .run-review .rail {
+    grid-area: 4 / 1; min-height: 0; max-height: none; border: none; border-right: 1px solid var(--line);
+    padding: 0 12px 26px; box-shadow: none; border-radius: 0; background: var(--workspace-panel); scrollbar-width: thin;
+  }
+  .run-review .railhead { margin: 6px 8px 0; padding: 16px 0 0; border-top: 1px solid var(--line); border-bottom: none; font-size: 16px }
+  .run-review .railhead span { font-weight: 450; font-size: 14px }
+  .run-review .rail h3 { margin: 20px 8px 6px; font-size: 15px; font-weight: 620 }
+  .run-review .step { padding: 11px 10px; margin-block: 3px; gap: 10px; font-size: 15px; border: 0; border-radius: 10px }
+  .run-review .step[aria-current] { box-shadow: inset 3px 0 var(--accent); color: var(--ink) }
+  .run-review .step[aria-current] :is(small, .step-number, svg:last-child) { color: #d3c8ef }
+  .run-review .step :is(small, .step-number), .run-review .step[data-kind] b { font-size: 12px }
+  .run-review .trace-steps summary { padding-block: 10px; font-size: 14px }
+  .run-review > :is(.detail, .empty) { grid-area: 2 / 2 / 5 / 3; overflow: auto; max-height: none; min-height: 0 }
+  .run-review > :is(.detail, .empty), .issueWorkspace .issueDetail {
+    background: transparent; border: none; border-radius: 0; box-shadow: none; scrollbar-width: thin;
+    padding: clamp(20px, 4dvh, 40px) var(--workspace-gutter) 40px;
+  }
+  .run-review .step-review, .issueDetail .step-review { --inset: 0px }
+  .step-review .review-context { padding: 0; min-height: 40px; border: 0; background: transparent; font-size: 15px }
+  .step-review .review-context .muted, .step-review .failure-pager { font-size: 14px }
+  .step-review .failure-pager button { border-color: var(--line); width: 36px; height: 36px; border-radius: 8px }
+  .step-review .detailHead { padding-block: 18px 0 }
+  .step-review .detailHead.plain { padding-bottom: 24px }
+  .step-review .review-heading { gap: 14px 24px }
+  .step-review .review-heading h1 { font-size: clamp(24px, 3.5cqi, 36px); line-height: 1.25; letter-spacing: -.85px; flex-basis: 360px }
+  .step-review .review-heading .action, .step-review .review-main-actions .action {
+    padding-inline: 15px; min-height: 40px; font-size: 14px; border-radius: 9px;
+  }
+  .step-review :is(.native-context, .note, .review-related, .review-related .reference) { font-size: 14px }
+  .step-review .native-context { margin-top: 14px }
+  .step-review .native-context code { font-size: 13px }
+  .step-review .tabs { margin-top: 22px; height: 52px; gap: 22px }
+  .step-review .tabs a { font-size: 15px }
+  .step-review .tabs small { font-size: 12px }
+  .step-review .evidence { padding-block: 20px 28px }
+  .step-review .visual { gap: 16px }
+  .step-review .frames { gap: 20px }
+  .step-review .shot { background: transparent; border: 0; border-radius: 0 }
+  .step-review .shot figcaption {
+    background: transparent; color: var(--ink); padding: 0 0 10px; border: 0; font-size: 16px; font-weight: 580;
+  }
+  .step-review .shot figcaption button { width: 36px; min-height: 36px }
+  .step-review .shot .frame { border-radius: 11px; overflow: hidden }
+  .step-review .shot .frame :is(img, canvas) { max-height: min(56dvh, 640px) }
+  .step-review .switch { background: var(--panel); padding: 4px; border-radius: 10px }
+  .step-review .switch button { min-height: 36px; padding-inline: 14px; font-size: 14px }
+  .step-review .switch button[aria-pressed=true] { background: var(--soft); color: #e1d8ff; border-color: #584e73 }
+  .step-review .review-footer { min-height: 70px; font-size: 15px }
+  .step-review .runner-details summary { color: var(--accent); font-weight: 540 }
+  .step-review .runner-details pre { font-size: 14px; padding: 16px; background: var(--panel) }
+  .run-review .attempt-gallery { padding: 22px 0; margin-top: 10px }
+  .run-review .observation-strip strong { white-space: normal }
+  @container (max-width: 869px) {
+    .step-review .comparebar { position: static; gap: 10px }
+    .step-review .comparebar > span { position: static; width: auto; height: auto; clip-path: none }
+    .step-review .tabs small { display: none }
+  }
+  @container (max-width: 619px) {
+    .step-review .frames { grid-auto-flow: row }
+  }
+}
+@media (max-width: 760px) {
   .run-overview > div:first-child { width: 100% }
   .run-overview .row { width: 100%; gap: 6px 10px }
   .run-overview .run-label { font-size: 18px }
@@ -142,4 +229,58 @@
   .run-review .detail { grid-row: 1; max-height: none; overflow: visible }
   .run-review .rail { max-height: 55dvh }
   .run-review .trace-steps summary { padding-block: 12px }
+}
+@media (max-width: 760px) {
+  .run-overview .run-label { font-size: 27px; letter-spacing: -.9px; margin-right: auto }
+  .run-overview select { font-size: 16px; min-height: 48px; margin-top: 4px; border-color: var(--outline) }
+  .run-overview .phone-run-info { padding: 0; margin-top: 8px; border-bottom: 1px solid var(--line) }
+  .run-overview .phone-run-info > summary {
+    min-height: 48px; padding-block: 13px; font-size: 15px; font-weight: 560; color: var(--accent);
+  }
+  .phone-run-info > .row { margin: 8px 0 14px }
+  .phone-run-info .meta { font-size: 13px; margin-inline: 0 }
+  .phone-run-info details summary { padding-block: 11px; min-height: 44px }
+  .run-overview :is(.action, .reference) { font-size: 14px; min-height: 44px }
+  .run-overview .reference { color: var(--accent) }
+  :is(.run-overview, .team-run-review) .approval {
+    padding: 18px; max-height: calc(100dvh - 40px); overscroll-behavior: contain;
+  }
+  :is(.run-overview, .team-run-review) .approval .action { min-height: 46px; font-size: 15px; flex: 1 0 auto }
+  .run-review { padding-bottom: 0 }
+  .run-review :is(.rail, .detail), .attempt-gallery .observation-strip { max-height: none; overflow: visible }
+  .run-review :is(.rail, .detail) {
+    padding: 0; border: 0; box-shadow: none; background: transparent;
+  }
+  .run-review .railhead { font-size: 17px; padding: 6px 0 12px; margin: 0 }
+  .run-review .railhead span { font-size: 14px; font-weight: 450 }
+  .run-review .rail h3 { margin: 20px 0 6px; font-size: 16px; font-weight: 620 }
+  .run-review .step { font-size: 15px; gap: 12px; min-height: 58px; padding: 10px 8px }
+  .run-review .step[data-kind] { min-height: 58px }
+  .run-review .step small, .run-review .step[data-kind] b, .run-review .step-number { font-size: 12px }
+  .run-review .trace-steps summary { font-size: 14px; min-height: 46px }
+  :is(.run-review, .issueDetail) .step-review { --inset: 0px }
+  .step-review .review-context { background: transparent; font-size: 14px; gap: 6px 10px }
+  .step-review .failure-pager button { width: 44px; height: 44px }
+  .step-review .detailHead { padding-top: 16px }
+  .step-review .review-heading h1 { font-size: 22px; flex-basis: 100%; letter-spacing: -.55px }
+  .step-review .review-heading .action, .step-review .review-main-actions .action {
+    min-height: 46px; font-size: 14px; padding-inline: 10px; flex: 1 1 auto;
+  }
+  .step-review .native-context, .step-review .review-related, .step-review .note { font-size: 14px }
+  .step-review :is(.native-context, .review-related) a { display: flex; align-items: center; min-height: 44px }
+  .step-review .detailHead .tabs { height: auto; min-height: 48px; gap: 6px; justify-content: flex-start }
+  .step-review .detailHead .tabs a { flex: 1; font-size: 14px; min-height: 48px; gap: 4px }
+  .step-review .evidence { padding-block: 14px }
+  .step-review .comparebar { position: static; font-size: 13px; gap: 8px }
+  .step-review .switch { flex: 1 0 100% }
+  .step-review .switch button { flex: 1; min-height: 44px; font-size: 14px }
+  .step-review .frames { grid-auto-flow: row; gap: 14px }
+  .step-review .shot figcaption { font-size: 14px; min-height: 46px; padding: 0 10px }
+  .step-review .shot figcaption button { min-height: 44px; min-width: 44px }
+  .step-review .shot .frame :is(img, canvas) { max-height: 60dvh }
+  .step-review .review-footer { padding-block: 8px; font-size: 14px }
+  .step-review .runner-details summary { min-height: 46px; padding-block: 12px; color: var(--accent); font-size: 15px }
+  .step-review .runner-details pre { font-size: 13px }
+  .attempt-gallery { padding-inline: 0 }
+  .attempt-gallery .observation-strip strong { white-space: normal; font-size: 13px }
 }

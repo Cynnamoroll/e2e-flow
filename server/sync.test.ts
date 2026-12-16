@@ -21,7 +21,7 @@ const hash = createHash('sha256').update(png).digest('hex');
 const asset = `/api/asset?hash=${hash}`;
 const run: Run = {
   version: 1, id: 'checkout-1', project: 'fixture', startedAt: '2026-01-01T00:00:00Z',
-  status: 'passed', durationMs: 100,
+  status: 'passed', durationMs: 100, browser: 'chromium', viewport: { width: 900, height: 600 },
   flows: [{
     id: 'checkout', name: 'Checkout', status: 'passed', attempts: [{
       durationMs: 100, status: 'passed', steps: [{
@@ -341,6 +341,16 @@ test('manifest-last publication, CLI retry, explicit baseline changes and portab
   const after = (await board.list()).cards;
   assert.equal(after.length, 2);
   assert.equal(after.find(card => card.id !== edited.id)?.url, `/#runs?run=${infrastructure.id}`);
+  for (const [id, keep] of [['unscoped', {}], ['browser-only', { browser: 'chromium' }], ['viewport-only', { viewport: run.viewport }],
+    ['unknown-browser', { browser: ' Unknown ', viewport: run.viewport }]] as const) {
+    const unknown: Run = { ...run, browser: undefined, viewport: undefined, ...keep, id };
+    assert.equal((await (await send('/api/runs', unknown)).json()).created, true, id);
+    const refused = await approve(id);
+    assert.equal(refused.status, 422, id);
+    assert.match((await refused.json()).error, /browser and viewport/);
+    assert.equal((await all()).baselineId, failed.id, 'a refused approval keeps the previous baseline');
+  }
+  assert.equal((await board.list()).cards.length, 2);
   process.env.E2E_FLOW_STORE_DIR = restored;
   assert.deepEqual(await all(), snapshot);
   assert.deepEqual(Buffer.from(await (await request(asset)).arrayBuffer()), png);

@@ -1,122 +1,29 @@
-import {
-  ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleX, DiamondMinus, ImageOff,
-  Maximize, Minus, Plus, Route, Scan, Waypoints,
-} from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { edgeVisitIndex, type GraphEdge, type GraphNode, type Visit } from './graph'
+import { CircleCheck, CircleDashed, CircleX, DiamondMinus, ImageOff, Map as MapIcon, Maximize, Minus, Plus, Scan } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { areaName, edgeVisitIndex, nodeVisit, observedPaths, type GraphEdge, type GraphNode, type Visit } from './graph'
+import { cardWidth, fitCamera, journeyLayout, nodeBounds, zoomAt, type Camera, type Point, type Size } from './mapLayout'
 import { asset } from './Viewer'
 
 type Props = {
   cacheKey: string
   nodes: GraphNode[]
   edges: GraphEdge[]
-  selected?: GraphNode
   pinned?: Visit
-  unmapped?: boolean
-  select: (id: string, visit?: number) => void
+  failing: boolean
+  phone: boolean
+  select: (index: number) => void
   show: (index: number) => void
 }
+type Plan = ReturnType<typeof journeyLayout>['plan']
+const viewports = new Map<string, Camera>()
 
-type Point = { x: number; y: number }
-type Viewport = { zoom?: number; overview: boolean; left: number; top: number; selection?: string }
-const viewports = new Map<string, Viewport>()
-const width = 246
-
-function layout(nodes: GraphNode[], edges: GraphEdge[], vertical: boolean, height: number) {
-  const forward = new Map(nodes.map(n => [n.id, new Set<string>()]))
-  const incoming = new Map(nodes.map(n => [n.id, new Set<string>()]))
-  const routes = new Map<string, GraphEdge[]>()
-  for (const edge of edges) {
-    forward.get(edge.from)!.add(edge.to)
-    incoming.get(edge.to)!.add(edge.from)
-    const pair = JSON.stringify([edge.from, edge.to])
-    if (!routes.has(pair)) routes.set(pair, [])
-    routes.get(pair)!.push(edge)
-  }
-
-  // Put a single-screen detour alongside its parent, not on the main path.
-  const depth = new Map<string, number>()
-  const columns: string[][] = []
-  for (const root of [...nodes.filter(n => !incoming.get(n.id)!.size), ...nodes]) {
-    if (depth.has(root.id)) continue
-    const queue = [root.id]
-    depth.set(root.id, 0)
-    for (const id of queue) {
-      const rank = depth.get(id)!
-      columns[rank] ??= []
-      columns[rank].push(id)
-      for (const next of forward.get(id)!) {
-        if (depth.has(next)) continue
-        const detour = !vertical && forward.get(next)!.size === 1 &&
-          forward.get(next)!.has(id) && incoming.get(next)!.size === 1
-        depth.set(next, detour ? rank : rank + 1)
-        queue.push(next)
-      }
-    }
-  }
-  const length = vertical ? height : width
-  const breadth = vertical ? width : height
-  const stack = Math.max(1, ...Array.from(routes.values(), group => group.length))
-  const gap = vertical ? Math.max(78, stack * 34 + 12) : 106
-  const pitch = breadth + (vertical ? 40 : Math.max(height < 184 ? 52 : 64, stack * 34 + 12))
-  const rows = Math.max(...columns.map(c => c.length))
-  const side = (rows - 1) * pitch + breadth
-  const main = columns.length * (length + gap) - gap
-  const point = (x: number, y: number) => vertical ? { x: y, y: x } : { x, y }
-  const positions = new Map<string, Point>()
-  const coords = new Map<string, Point>()
-  columns.forEach((column, i) => column.forEach((id, row) => {
-    const x = i * (length + gap)
-    const y = row * pitch
-    coords.set(id, { x, y })
-    positions.set(id, point(x, y))
-  }))
-
-  const xy = (x: number, y: number) => vertical ? `${y},${x}` : `${x},${y}`
-  let returnSpace = 0
-  const lines = Array.from(routes.values(), actions => {
-    const edge = actions[0]
-    const a = coords.get(edge.from)!
-    const b = coords.get(edge.to)!
-    const start = a.x + length
-    const y1 = a.y + breadth / 2
-    const y2 = b.y + breadth / 2
-    const mid = (start + b.x) / 2
-    if (b.x === start + gap) {
-      const path = `M${xy(start, y1)} C${xy(mid, y1)} ${xy(mid, y2)} ${xy(b.x - 6, y2)}`
-      const above = !vertical && y1 === y2 && actions.length === 1
-      return { edge, actions, path, ...point(mid, (y1 + y2) / 2 - (above ? 17 : 0)) }
-    }
-    if (!vertical && a.x === b.x && Math.abs(a.y - b.y) === pitch) {
-      const down = a.y < b.y
-      const outer = a.x === 0 || a.x + length === main
-      const direction = down ? -1 : 1
-      const x = a.x + length / 2 + direction * (outer ? length / 2 - 6 : 40)
-      const path = `M${x},${a.y + (down ? breadth : 0)} V${b.y + (down ? -6 : breadth + 6)}`
-      return { edge, actions, path, x: x + direction * (outer ? -54 : 59), y: (y1 + y2) / 2 }
-    }
-    const x1 = a.x + length * .68
-    const x2 = b.x + length * .32
-    const track = side + returnSpace + (vertical ? 68 : 16 + 18 * actions.length)
-    returnSpace += vertical ? 136 : 20 + 36 * actions.length
-    const path = `M${xy(x1, a.y + breadth)} L${xy(x1, track)} ${xy(x2, track)} ${xy(x2, b.y + breadth + 6)}`
-    return { edge, actions, path, ...point((x1 + x2) / 2, track) }
-  })
-  const size = point(main, side + returnSpace)
-  return { positions, lines, width: size.x, height: size.y }
-}
-
-export function Preview({ visit, show }: { visit?: Visit; show: Props['show'] }) {
+function Thumbnail({ visit }: { visit: Visit }) {
   const [broken, setBroken] = useState('')
-  const hash = visit?.screenshot
+  const hash = visit.screenshot
   if (!hash || broken === hash) return <span className="map-missing">
     <ImageOff size={18}/>{hash ? 'Screenshot unavailable' : 'No screenshot'}
   </span>
-  return <button className="map-preview" aria-label={`View ${visit.title} screenshot`} aria-haspopup="dialog"
-    onClick={() => show(visit.index)}>
-    <img loading="lazy" draggable={false} alt={`${visit.title} screenshot`} src={asset(hash)} onError={() => setBroken(hash)}/>
-    <span className="map-expand"><Scan size={15}/>Fullscreen</span>
-  </button>
+  return <img loading="lazy" draggable={false} alt={`${visit.title} screenshot`} src={asset(hash)} onError={() => setBroken(hash)}/>
 }
 
 export function Status({ visits }: { visits: Visit[] }) {
@@ -129,181 +36,214 @@ export function Status({ visits }: { visits: Visit[] }) {
   return <span className="map-status"><CircleDashed size={14}/>{[...new Set(visits.map(v => v.status))].join(', ')}</span>
 }
 
-// Visit indices, not screen IDs, preserve retries, returns and gaps in instrumentation.
-function observedPaths(nodes: GraphNode[], edges: GraphEdge[]) {
-  const visits = nodes.flatMap(n => n.visits).sort((a, b) => a.index - b.index)
-  const previous = new Map(edges.flatMap(edge => edge.visits.map(v => [v.index, v.fromIndex] as const)))
-  const paths: Visit[][] = []
-  for (const visit of visits) {
-    const path = paths.at(-1)
-    if (path && previous.get(visit.index) === path.at(-1)!.index) path.push(visit)
-    else paths.push([visit])
-  }
-  return paths
-}
+export { observedPaths }
 
-function FocusPath({ path, focus, select, show }: Pick<Props, 'select' | 'show'> & { path: Visit[]; focus: Visit }) {
-  const nav = useRef<HTMLElement>(null)
-  const index = path.indexOf(focus)
-  const go = (v: Visit) => select(v.screenId!, v.index)
-  useLayoutEffect(() => {
-    const bar = nav.current!
-    const active = bar.querySelector<HTMLElement>('[aria-current=step]')!
-    bar.scrollLeft = active.offsetLeft + (active.offsetWidth - bar.clientWidth) / 2
-  }, [focus.index])
-  return <div className="map-focus">
-    <nav ref={nav} className="map-breadcrumb" aria-label={`${focus.flow}, attempt ${focus.attempt}`}>
-      {path.map((v, i) => <div key={v.index}>
-        {i > 0 && <ChevronRight aria-hidden size={14}/>}
-        <button aria-current={v === focus ? 'step' : undefined}
-          aria-label={`Inspect ${v.title}, step ${v.index + 1}`} onClick={() => go(v)}>{v.title}</button>
-      </div>)}
-    </nav>
-    <div className="map-focus-stage">
-      {index > 0 && <button className="map-back" aria-label={`Previous screen: ${path[index - 1].title}`}
-        onClick={() => go(path[index - 1])}><ChevronLeft/></button>}
-      <div className="map-focus-card">
-        <button className="map-name" aria-label={`Inspect ${focus.title}`} onClick={() => go(focus)}>
-          <strong>{focus.title}</strong><Status visits={[focus]}/>
-          <span className="map-inspect">Inspect<ChevronRight size={13}/></span>
-        </button>
-        <Preview visit={focus} show={show}/>
-      </div>
-      {index < path.length - 1 && <button className="map-next" aria-label={`Next screen: ${path[index + 1].title}`}
-        onClick={() => go(path[index + 1])}><ChevronRight/></button>}
-    </div>
-  </div>
-}
-
-export default function MapCanvas({ cacheKey, nodes, edges, selected, pinned, select, show, unmapped }: Props) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const restore = useRef(viewports.get(cacheKey))
-  const drag = useRef<Point | null>(null)
-  const [size, setSize] = useState({ width: 0, height: 0 })
-  const [zoom, setZoom] = useState(restore.current?.zoom)
-  const [overview, setOverview] = useState(restore.current?.overview ?? false)
-  useLayoutEffect(() => {
-    const box = viewport.current!
-    return () => {
-      viewports.delete(cacheKey)
-      viewports.set(cacheKey, { zoom, overview, left: box.scrollLeft, top: box.scrollTop, selection: selected?.id })
-      if (viewports.size > 12) viewports.delete(viewports.keys().next().value!)
+function Minimap({ plan, nodes, camera, height, size, pan, phone }: {
+  plan: Plan; nodes: GraphNode[]; camera: Camera; height: number; size: Size; phone: boolean
+  pan: (camera: Camera, animate?: boolean) => void
+}) {
+  const { x, y, scale } = camera
+  function jump(event: PointerEvent<SVGSVGElement>) {
+    const inverse = event.currentTarget.getScreenCTM()?.inverse()
+    if (!inverse) return
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse)
+    if (phone && event.type === 'pointerdown') {
+      const area = plan.areas.find(a => point.x >= a.x &&
+        point.x <= a.x + a.width && point.y >= a.y && point.y <= a.y + a.height)
+      if (area) return pan(fitCamera(area, size, .32), true)
     }
-  }, [cacheKey, zoom, overview, selected?.id])
+    pan({ scale, x: size.width / 2 - point.x * scale, y: size.height / 2 - point.y * scale })
+  }
+  return <svg className="map-minimap" aria-label="Map overview" role="img" viewBox={`0 0 ${plan.width} ${plan.height}`}
+    preserveAspectRatio={phone ? 'none' : 'xMidYMid meet'}
+    onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); jump(event) }}
+    onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) jump(event) }}>
+    {plan.areas.map(area => <rect key={area.name} x={area.x} y={area.y} width={area.width} height={area.height} rx={35} fill="#353643"/>)}
+    {nodes.map(node => {
+      const point = plan.positions.get(node.id)!
+      const color = node.visits.some(v => v.failure) ? '#ff536b' : node.visits.some(v => v.changes.length) ? '#ffbe52' : ''
+      return <circle key={node.id} cx={point.x + cardWidth / 2} cy={point.y + height / 2}
+        r={color ? 74 : 30} fill={color || '#777887'}/>
+    })}
+    <rect x={-x / scale} y={-y / scale} width={size.width / scale} height={size.height / scale}
+      fill="#b9a5ff14" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>
+  </svg>
+}
+
+export default function MapCanvas({ cacheKey, nodes, edges, pinned, failing, phone, select, show }: Props) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const pointers = useRef(new Map<number, Point>())
+  const dragging = useRef(false)
+  const [size, setSize] = useState<Size>({ width: 0, height: 0 })
+  const [hover, setHover] = useState('')
+  const [minimapOpen, setMinimapOpen] = useState(false)
+  const [jumping, setJumping] = useState(false)
+  const { plan, height, fit, initial } = useMemo(() => journeyLayout(nodes, edges, size, !phone), [nodes, edges, size, phone])
+  const [camera, setCamera] = useState<Camera>({ scale: .2, x: 0, y: 0 })
+  const { x, y, scale } = camera
+  const tier = scale < .42 ? 'macro' : scale < .72 ? 'mid' : 'detail'
+  const min = Math.min(fit, .1)
+  const center = { x: size.width / 2, y: size.height / 2 }
+  const target = pinned?.screenId && plan.positions.get(pinned.screenId)
+  const focus = target ? fitCamera(nodeBounds([target], height), size, 1) : undefined
+  const key = `${cacheKey}:${size.width}x${size.height}`
+
   useLayoutEffect(() => {
     const box = viewport.current!
-    const observer = new ResizeObserver(() => {
-      if (box.clientWidth) setSize({ width: box.clientWidth, height: box.clientHeight })
-    })
+    const resize = () => setSize({ width: box.clientWidth, height: box.clientHeight })
+    const observer = new ResizeObserver(resize)
+    resize()
     observer.observe(box)
     return () => observer.disconnect()
   }, [])
-  const vertical = size.width > 0 && size.width <= 760
-  const height = !vertical && size.height > 0 && size.height < 400 ? 150 : 184
-  const plan = useMemo(() => layout(nodes, edges, vertical, height), [nodes, edges, vertical, height])
-  const fit = Math.max(.01, Math.min(1.15, (size.width - 36) / plan.width, (size.height - 36) / plan.height))
-  const scale = zoom ?? Math.min(1, Math.max(vertical ? .38 : .65, fit))
-  const [hover, setHover] = useState('')
-  const paths = observedPaths(nodes, edges)
-  const candidates = selected?.visits ?? paths.flat()
-  const focus = pinned ?? candidates.find(v => v.failure) ?? candidates[0]
-  const path = paths.find(p => p.includes(focus))!
-  const activeVisits = new Set(path.map(v => v.index))
-  function changeZoom(next: number) {
-    const box = viewport.current!
-    const factor = next / scale
-    const left = (box.scrollLeft + box.clientWidth / 2) * factor - box.clientWidth / 2
-    const top = (box.scrollTop + box.clientHeight / 2) * factor - box.clientHeight / 2
-    setZoom(next)
-    requestAnimationFrame(() => box.scrollTo(left, top))
+  useLayoutEffect(() => {
+    if (!size.width) return
+    setCamera(focus || viewports.get(key) || initial)
+  }, [key, pinned?.index, focus?.x, focus?.y, focus?.scale, initial.x, initial.y, initial.scale])
+
+  function pan(next: Camera, animate = false) {
+    setJumping(animate)
+    const clamp = (offset: number, world: number, screen: number) =>
+      Math.min(screen - 44, Math.max(44 - world * next.scale, offset))
+    const camera = { ...next, x: clamp(next.x, plan.width, size.width), y: clamp(next.y, plan.height, size.height) }
+    setCamera(camera)
+    if (pinned) return
+    viewports.delete(key)
+    viewports.set(key, camera)
+    if (viewports.size > 12) viewports.delete(viewports.keys().next().value!)
   }
+  const latest = useRef({ camera, min, pan })
+  useLayoutEffect(() => { latest.current = { camera, min, pan } })
   useLayoutEffect(() => {
     const box = viewport.current!
-    if (!size.width) return
-    const previous = restore.current
-    restore.current = undefined
-    if (previous && previous.selection === selected?.id) {
-      box.scrollTo(previous.left, previous.top)
-      return
+    function wheel(event: WheelEvent) {
+      event.preventDefault()
+      const { camera, min, pan } = latest.current
+      const rect = box.getBoundingClientRect()
+      const factor = Math.exp(-event.deltaY * (event.ctrlKey || event.metaKey ? .009 : .002))
+      pan(zoomAt(camera, factor, { x: event.clientX - rect.left, y: event.clientY - rect.top }, min))
     }
-    const current = box.querySelector<HTMLElement>('.map-card:has([aria-pressed=true])')
-    if (!current) return
-    const rect = current.getBoundingClientRect()
-    const bounds = box.getBoundingClientRect()
-    if (rect.left < bounds.left || rect.right > bounds.right || rect.top < bounds.top || rect.bottom > bounds.bottom)
-      box.scrollBy(rect.left - bounds.left + (rect.width - bounds.width) / 2, rect.top - bounds.top + (rect.height - bounds.height) / 2)
-  }, [selected?.id, size])
-  return <div className={`map-canvas${overview ? ' map-overview' : ''}`}>
-    <button className="map-toggle" aria-pressed={overview} onClick={() => setOverview(!overview)}>
-      {overview ? <><Route size={16}/>{unmapped ? 'Hide paths' : 'Focus path'}</> : <><Waypoints size={16}/>View all paths</>}
-    </button>
-    {!overview && (unmapped ?
-      <p className="map-unmapped">No screen was linked to this failed step.</p> :
-      <FocusPath {...{ path, focus, select, show }}/>)}
+    box.addEventListener('wheel', wheel, { passive: false })
+    return () => box.removeEventListener('wheel', wheel)
+  }, [])
+
+  function move(event: PointerEvent<HTMLDivElement>) {
+    const points = pointers.current
+    const prior = points.get(event.pointerId)
+    if (!prior) return
+    const peer = Array.from(points.values()).find(p => p !== prior)
+    const dx = event.clientX - prior.x, dy = event.clientY - prior.y
+    if (!peer && !dragging.current && Math.hypot(dx, dy) < 4) return
+    dragging.current = true
+    event.currentTarget.setPointerCapture(event.pointerId)
+    points.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (!peer) return pan({ scale, x: x + dx, y: y + dy })
+    const rect = event.currentTarget.getBoundingClientRect()
+    const distance = Math.hypot(peer.x - prior.x, peer.y - prior.y)
+    const ratio = Math.hypot(peer.x - event.clientX, peer.y - event.clientY) / Math.max(distance, 1)
+    pan(zoomAt(camera, ratio, { x: peer.x - rect.left, y: peer.y - rect.top }, min))
+  }
+
+  const paths = useMemo(() => observedPaths(nodes, edges), [nodes, edges])
+  const active = new Set(paths.filter(path => path.some(v => pinned ? v.index === pinned.index : failing && v.failure))
+    .flatMap(path => path.map(v => v.index)))
+  const lit = plan.lines.map(({ edge, actions }) => hover === edge.from || hover === edge.to ||
+    actions.some(e => e.visits.some(v => active.has(v.index))))
+  const bugs = nodes.filter(n => n.visits.some(v => v.failure))
+  const zoom = (factor: number) => pan(zoomAt(camera, factor, center, min))
+  function reveal(point: Point) {
+    const left = x + point.x * scale, top = y + point.y * scale
+    if (left < 0 || top < 0 || left + cardWidth * scale > size.width || top + height * scale > size.height)
+      pan({ scale, x: center.x - (point.x + cardWidth / 2) * scale, y: center.y - (point.y + height / 2) * scale })
+  }
+  return <div className="map-canvas">
     <div className="map-scroll" ref={viewport} tabIndex={0} role="region" aria-label="Screen graph"
+      onKeyDown={e => {
+        const directions: Record<string, [number, number]> = { ArrowLeft: [96, 0], ArrowRight: [-96, 0], ArrowUp: [0, 96], ArrowDown: [0, -96] }
+        const offset = directions[e.key]
+        if (offset) pan({ scale, x: x + offset[0], y: y + offset[1] })
+        else if (e.key === '+' || e.key === '=') zoom(1.3)
+        else if (e.key === '-') zoom(1 / 1.3)
+        else return
+        e.preventDefault()
+      }}
+      onClickCapture={e => { if (dragging.current && e.detail) e.stopPropagation() }}
       onPointerDown={e => {
-        if (e.pointerType !== 'mouse' || e.button || (e.target as HTMLElement).closest('button')) return
-        e.currentTarget.setPointerCapture(e.pointerId)
-        drag.current = { x: e.clientX + e.currentTarget.scrollLeft, y: e.clientY + e.currentTarget.scrollTop }
+        if (e.button) return
+        if (!pointers.current.size) dragging.current = false
+        pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       }}
-      onPointerMove={e => {
-        if (drag.current) e.currentTarget.scrollTo(drag.current.x - e.clientX, drag.current.y - e.clientY)
-      }}
-      onLostPointerCapture={() => { drag.current = null }}>
-      <div className="map-space" style={{ width: plan.width * scale, height: plan.height * scale }}>
-        <div className={`map-plane${vertical && scale < .75 ? ' map-compact' : ''}`}
-          style={{ width: plan.width, height: plan.height, transform: `scale(${scale})` }}>
-          <svg width={plan.width} height={plan.height} aria-hidden="true">
-            <defs>
-              <marker id="map-arrow" markerWidth="8" markerHeight="8" refX="5" refY="4" orient="auto">
-                <path d="M1 1 L5 4 L1 7" fill="none" stroke="var(--accent)" strokeLinecap="round"/>
-              </marker>
-            </defs>
-            {plan.lines.map(({ path: d, edge }, i) => {
-              const lit = hover ? hover === edge.from || hover === edge.to : !pinned || edge.visits.some(v => activeVisits.has(v.index))
-              return <path key={i} d={d} fill="none" markerEnd="url(#map-arrow)" strokeWidth={1.75} strokeLinejoin="round"
-                stroke={lit ? 'var(--accent)' : 'var(--muted)'}/>
-            })}
-          </svg>
-          {plan.lines.map(({ actions, x, y }, i) =>
-            <div className="map-actions" key={i} style={{ left: x, top: y }}>
-              {actions.map((edge, j) => <button key={j} className="map-edge"
-                title={`${edge.action || 'Observed'} · ${edge.runCount} runs`}
-                onClick={() => select(edge.to, edgeVisitIndex(edge, 'to', pinned?.index))}>
-                {edge.action || 'Observed'}
-              </button>)}
-            </div>)}
-          {nodes.map(node => {
-            const current = node === selected ? pinned : undefined
-            const visits = current ? [current] : node.visits
-            const id = node.id
-            const label = current?.title ?? node.label
-            const preview = current ?? visits.find(v => v.screenshot && v.failure) ?? visits.find(v => v.screenshot)
-            return <div key={id} className="map-card" style={{ left: plan.positions.get(id)!.x, top: plan.positions.get(id)!.y, width, height }}
-              onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover('')}>
-              <button className="map-node map-name" aria-pressed={id === selected?.id} title={`Inspect ${label}`} onClick={() => select(id, current?.index)}>
-                <strong>{label}</strong><Status visits={visits}/>
-              </button>
-              <Preview visit={preview} show={show}/>
-            </div>
+      onPointerMove={move} onPointerLeave={e => pointers.current.delete(e.pointerId)}
+      onPointerCancel={e => pointers.current.delete(e.pointerId)} onPointerUp={e => pointers.current.delete(e.pointerId)}>
+      <div className="map-plane" data-tier={tier} data-jump={jumping}
+        onTransitionEnd={() => setJumping(false)} style={{
+        width: plan.width, height: plan.height, transform: `translate(${x}px,${y}px) scale(${scale})`,
+        '--pixel': `${1 / scale}px`,
+      } as CSSProperties}>
+        {plan.areas.map(area => <div key={area.name} className="map-area"
+          style={{ left: area.x, top: area.y, width: area.width, height: area.height }}>
+          <strong>{areaName(area.name)}</strong> · {area.nodes.length} {area.nodes.length === 1 ? 'screen' : 'screens'}
+          {!!area.bugs && <span> · {area.bugs} {area.bugs === 1 ? 'bug' : 'bugs'}</span>}
+        </div>)}
+        <svg width={plan.width} height={plan.height} aria-hidden="true">
+          <defs><marker id="map-arrow" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+            <path d="M0 0 L6 3.5 L0 7" fill="var(--accent)"/>
+          </marker></defs>
+          {plan.lines.map(({ path, actions, cross }, i) => {
+            return <g key={i} className={`map-line${cross ? ' cross' : ''}${lit[i] ? ' lit' : ''}`}
+              onClick={() => select(edgeVisitIndex(actions, 'to', pinned?.index, active))}>
+              <title>{actions.map(e => e.action || 'Observed').join(' · ')}</title>
+              <path d={path} markerEnd="url(#map-arrow)"/>
+              <path d={path} stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke"/>
+            </g>
           })}
-        </div>
+        </svg>
+        {nodes.map(node => {
+          const point = plan.positions.get(node.id)!
+          const current = pinned?.screenId === node.id ? pinned : undefined
+          const preview = nodeVisit(node, current)
+          const visits = current ? [current] : node.visits
+          const bug = node.visits.find(v => v.failure)
+          const changed = node.visits.some(v => v.changes.length)
+          const left = x + point.x * scale, top = y + point.y * scale
+          const nearby = left + cardWidth * scale > 0 && left < size.width && top + height * scale > 0 && top < size.height
+          const label = preview.title || node.label
+          return <div key={node.id} className="map-card" data-bug={!!bug} data-changed={changed}
+            data-active={node.visits.some(v => active.has(v.index))} data-selected={!!current}
+            style={{ left: point.x, top: point.y, width: cardWidth, height }}
+            onMouseEnter={() => setHover(node.id)} onMouseLeave={() => setHover('')}
+            onFocus={e => { if (e.target.matches(':focus-visible')) reveal(point) }}>
+            <button className="map-node" aria-pressed={!!current} title={`Inspect ${label}`}
+              aria-description={visits.length > 1 ? `${preview.flow} · Attempt ${preview.attempt} · Step ${preview.index + 1}` : undefined}
+              data-map-focus={`node:${node.id}`} onClick={() => select(preview.index)}>
+              <span className="map-name"><strong>{label}</strong><Status visits={visits}/></span>
+              {tier !== 'macro' && !!nearby && <Thumbnail visit={preview}/>}
+            </button>
+            {bug && <button className="map-beacon" aria-label={`Inspect bug: ${bug.title} · Step ${bug.index + 1}`}
+              data-map-focus={`bug:${bug.index}`} onClick={() => select(bug.index)}>!</button>}
+            {tier === 'detail' && preview.screenshot && <button className="map-expand" aria-label={`View ${label} screenshot`}
+              aria-haspopup="dialog" onClick={() => show(preview.index)}><Scan size={14}/>Fullscreen</button>}
+          </div>
+        })}
+        {plan.lines.map(({ actions, x, y }, i) => <div className={`map-actions${lit[i] ? ' lit' : ''}`} key={i} style={{ left: x, top: y }}>
+          {actions.map((edge, j) => <button key={j} className="map-edge"
+            title={`${edge.action || 'Observed'} · ${edge.runCount} runs`}
+            data-map-focus={`edge:${i}:${j}`} onFocus={e => { if (e.target.matches(':focus-visible')) reveal({ x, y }) }}
+            onClick={() => select(edgeVisitIndex(edge, 'to', pinned?.index, active))}>
+            {edge.action || 'Observed'}
+          </button>)}
+        </div>)}
       </div>
     </div>
+    {nodes.length > 10 && (!phone || minimapOpen) && <Minimap {...{ nodes, height, plan, camera, size, pan, phone }}/>}
     <div className="map-controls">
-      <button aria-label="Zoom out" onClick={() => changeZoom(Math.max(.1, scale / 1.25))} disabled={scale <= .1}><Minus size={16}/></button>
+      {phone && nodes.length > 10 && <button aria-label="Toggle minimap" aria-expanded={minimapOpen}
+        onClick={() => setMinimapOpen(open => !open)}><MapIcon size={17}/></button>}
+      <button aria-label="Zoom out" onClick={() => zoom(1 / 1.4)} disabled={scale <= min}><Minus size={16}/></button>
       <span>{Math.round(scale * 100)}%</span>
-      <button aria-label="Zoom in" onClick={() => changeZoom(Math.min(2, scale * 1.25))} disabled={scale >= 2}><Plus size={16}/></button>
-      <button aria-label="Fit map" onClick={() => changeZoom(fit)}><Maximize size={15}/>Fit</button>
+      <button aria-label="Zoom in" onClick={() => zoom(1.4)} disabled={scale >= 2}><Plus size={16}/></button>
+      {!!bugs.length && <button onClick={() => pan(fitCamera(nodeBounds(bugs.map(n => plan.positions.get(n.id)!), height), size))}>Fit bugs</button>}
+      <button onClick={() => pan(fitCamera(plan, size))}><Maximize size={15}/>Fit all</button>
     </div>
-    {overview && <div className="map-paths">
-      {paths.map(p => <section key={p[0].index}>
-        <h3>{p[0].flow} · Attempt {p[0].attempt}</h3>
-        {p.map((v, i) => <button key={v.index} onClick={() => { setOverview(false); select(v.screenId!, v.index) }}>
-          <span>{i > 0 && v.action && v.action !== v.title && <small>{v.action} → </small>}{v.title}</span>
-          <small>Step {v.index + 1}</small><ChevronRight size={15}/>
-        </button>)}
-      </section>)}
-    </div>}
   </div>
 }

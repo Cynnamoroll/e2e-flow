@@ -2,6 +2,8 @@
 
 Use the reporter to save every configured web test, including retries and failures. Add checkpoints where you need screenshots, brand values or a motion timeline. The reporter doesn't drive the browser or change the test exit code.
 
+For an existing suite, [review a saved report or add one reporter entry](../docs/adoption.md) without changing any tests.
+
 ## Try the synthetic checkout
 
 Use Node.js 24.8 or later within the 24.x release line. From the repository root:
@@ -25,15 +27,14 @@ Without a configured URL, `npm run pilot` saves bundles only. The pilot updates 
 
 ## Add the reporter to another project
 
-Copy `extension/`, `shared/schema.ts` and `shared/upload-signature.ts` together, preserving their relative paths. Use an ESM project with `e2e@0.26.1`, `@e2e-dev/web@0.17.2`, `zod@4.6.7` and `tsx@4.23.16`. Install Chromium with the web adapter's command above. Ignore `.e2e/`, `.e2e-flow/` and `.env.local` in Git and deny access to them in web servers and deployment contexts.
+Use the [verified local package](PACKAGE.md#install-locally) in an ESM suite with `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. To build it from this release checkout after `npm ci`, run `npm run pack:reporter -- /absolute/output/dir`. Copy the resulting tarball and `.sha256` into the suite's `vendor/` directory, verify the checksum, and install the file dependency. Install Chromium with the web adapter's command above if needed. Ignore `.e2e/`, `.e2e-flow/` and `.env.local` in Git and deny access to them in web servers and deployment contexts.
 
 In `e2e.config.ts`, keep your existing targets and reporters. Add `flowReporter` to `reporters`. The web adapter's `initScripts` option is only necessary for motion.
 
 ```ts
 import { defineConfig } from 'e2e'
 import { web } from '@e2e-dev/web'
-import { flowReporter } from './extension/reporter.ts'
-import { observeMotion } from './extension/checkpoint.ts'
+import { flowReporter, observeMotion } from 'e2e-flow-reporter'
 
 const viewport = { width: 900, height: 600 }
 export default defineConfig({
@@ -42,11 +43,15 @@ export default defineConfig({
     engine: web({ viewport, initScripts: [observeMotion] }),
     app: { url: 'http://127.0.0.1:3000' },
   }],
-  reporters: ['list', flowReporter({ project: 'Shop', browser: 'chromium', viewport })],
+  reporters: ['list', flowReporter({ project: 'alpha', browser: 'chromium', viewport, sync: false })],
 })
 ```
 
-Use one browser and viewport per run for comparisons. `browser` and `viewport` describe the whole run, not individual targets. Keep project and target names stable. Set `sync: false` in the reporter options to record locally without attempting an upload.
+Use one browser and viewport per run for comparisons. `browser` and `viewport` describe the whole run, not individual targets. Keep project and target names stable. `flowReporter()` always saves locally. When you specify a `project`, the default is to attempt delivery. The example uses `sync: false` for local recording.
+
+Team runs missing the browser or viewport are review-only. You can't compare them, approve them as baselines, or use them to verify a fix. For both live and imported reports, `attempt.expectedFailure: true` preserves a native `test.fail` mark without its reason. A marked pass can contain a failed assertion. It neither files a team issue nor verifies a fix. An unexpected pass keeps the runner's failed verdict.
+
+`step.native.contextHash` distinguishes actor and hook phase without recording the raw actor name. The reporter omits the hash for automatically numbered guest sessions such as `launch-1`: launch order doesn't identify the same participant across runs. Treat missing context, including older bundles, as unknown rather than as the primary test body.
 
 Run `npx e2e run` as usual. The reporter records the selected web results, ordered steps, errors, and available PNGs. The optional `step.native` fields retain the runner's attempt-local index, parent index, kind, and API identifier. These indices aren't the dashboard's step numbers. A failed `test.step` without its own error doesn't file a second Board bug for a linked failing child. For a failed checkpoint, Board favors the captured checkpoint. Older manifests don't establish ordinary parentage, so they can still show separate bugs.
 
@@ -66,7 +71,7 @@ In a test under `tests/`, wait for the effect before taking the checkpoint. Capt
 
 ```ts
 import { test } from '@e2e-dev/web'
-import { checkpoint } from '../extension/checkpoint.ts'
+import { checkpoint } from 'e2e-flow-reporter'
 
 test('Checkout', async ({ app, browser, screen }) => {
   await app.open()
@@ -94,6 +99,12 @@ Checkpoints execute real test steps: a bad selector or failed screenshot can fai
 
 ## Sync and retry
 
+For a self-hosted team, [configure project-scoped signing](PACKAGE.md#send-results-to-a-private-team-workspace). Set `E2E_FLOW_PROJECT` to the same slug used in the reporter. Only that project's missing PNGs are sent, then the manifest. Use [the package CLI](PACKAGE.md#recover-without-rerunning-tests) to retry by run ID or convert an original saved e2e report. Keep the full bundle and use `retry` for delivery problems. Each import creates a new run.
+
+### Local and legacy servers
+
+Leave `E2E_FLOW_PROJECT` unset for these modes.
+
 Set `E2E_FLOW_URL` in the runner environment or untracked `.env.local` in the launch directory. Process settings take precedence. Use HTTP only on loopback.
 
 For [signed uploads](../server/README.md#signed-uploads), set `E2E_FLOW_UPLOAD_PRIVATE_KEY_FILE` to the absolute path of a dedicated owner-only Ed25519 key. Set `E2E_FLOW_URL` to the verified deployment HTTPS origin and `E2E_FLOW_TRUSTED_HOST` to its exact hostname. Supply `VERCEL_AUTOMATION_BYPASS_SECRET` separately for deployment protection, only on trusted runners. The uploader won't follow redirects or send a bypass header to loopback. An invalid signing key stops the upload without falling back to a token.
@@ -103,9 +114,9 @@ For local or existing bearer-only servers, omit the signing key file setting and
 The reporter saves `.e2e-flow/bundles/RUN_ID/run.json` and SHA-256-named PNGs before sending any data. It uploads each distinct PNG first, then the manifest. On failure, correct the destination, credentials or connection and retry from the same directory:
 
 ```sh
-node --import tsx extension/retry.ts RUN_ID
+./node_modules/.bin/e2e-flow retry RUN_ID
 ```
 
-Replace `RUN_ID` with the printed directory name. In this checkout, `npm run retry -- RUN_ID` does the same thing. A failed retry exits nonzero. HTTP 413 retains the bundle: each raw PNG and manifest must fit within 4,000,000 bytes. Reduce the viewport or evidence volume and record a new run rather than editing the bundle. Keep bundles private and remove them after verification according to your retention policy. Probe files live under the test project's `.e2e-flow/probes/`; the retry command doesn't need them.
+Replace `RUN_ID` with the printed directory name. In the source checkout, use `npm run retry -- RUN_ID` instead. A failed retry exits nonzero. HTTP 413 retains the bundle: each raw PNG and manifest must fit within 4,000,000 bytes. The reporter omits oversized native PNGs with a warning. Reduce the viewport or evidence volume and record a new run rather than editing the bundle. Keep bundles private and remove them after verification according to your retention policy. Probe files live under the test project's `.e2e-flow/probes/`; the retry command doesn't need them.
 
 `Run uploaded. Board bugs pending` means the dashboard saved your failed report, but couldn't confirm all automatic bugs. Retry the same bundle with the command above. The retry exits nonzero while bugs are pending. It doesn't duplicate bugs, reset their status, or assign them. Each new failed run gets its own bugs, so keep the original run ID when retrying.

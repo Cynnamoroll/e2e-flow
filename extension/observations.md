@@ -7,8 +7,7 @@ Keep the project’s normal tests and reporters. In `e2e.config.ts`, wrap the ex
 ```ts
 import { defineConfig } from 'e2e'
 import { web } from '@e2e-dev/web'
-import { observeWeb } from './extension/observations.ts'
-import { flowReporter } from './extension/reporter.ts'
+import { flowReporter, observeWeb } from 'e2e-flow-reporter'
 
 const origin = 'http://127.0.0.1:3000'
 const viewport = { width: 900, height: 600 }
@@ -18,13 +17,11 @@ export default defineConfig({
     app: { url: origin },
     engine: observeWeb(web({ viewport }), { enabled: true, allowedOrigins: [origin] }),
   }],
-  reporters: ['list', flowReporter({
-    project: 'Shop', browser: 'chromium', viewport, observations: true, sync: false,
-  })],
+  reporters: ['list', flowReporter({ observations: true })],
 })
 ```
 
-Run `npx e2e run` as usual. `enabled` controls local capture. `observations` controls inclusion in the bundle. Both are off by default. `sync: false` keeps the bundle local; follow the [private sync instructions](README.md#sync-and-retry) before turning uploads on. The adapter alone still writes local images. Omit the wrapper or disable it to stop new captures.
+Run `npx e2e run` as usual. `enabled` controls local capture. `observations` controls inclusion in the bundle. Both are off by default. Without a `project`, the reporter keeps the bundle local. Run the printed `npm run review -- --bundle …` command from the built dashboard or follow the [private sync instructions](README.md#sync-and-retry). The adapter alone still writes local images. Omit the wrapper or disable it to stop new captures.
 
 ## What appears
 

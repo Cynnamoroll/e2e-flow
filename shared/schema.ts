@@ -20,7 +20,7 @@ export const motionSchema = z.strictObject({
   delayMs: z.number().optional(),
   startMs: z.number().optional(),
 })
-export const screenIdSchema = z.string().max(64).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
+export const screenIdSchema = z.string().max(64).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*$/)
 export const actionSchema = z.string().min(1).max(80)
   .regex(/^[\p{L}\p{M}\p{N} &'’(),!?+–-]+$/u)
   .refine(value => value === value.trim() && /\p{L}/u.test(value))
@@ -43,6 +43,9 @@ export const stepSchema = z.strictObject({
     parent: z.int().nonnegative().optional(),
     kind: z.string().max(32).regex(/^[a-z][a-z-]*$/),
     api: nativeApiSchema.optional(),
+    id: label.optional(),
+    site: hashSchema.optional(),
+    contextHash: hashSchema.optional(),
   }).refine(step => step.parent === undefined || step.parent < step.index).optional(),
   screenshotSource: z.enum(['actual', 'project-reference']).optional(),
 })
@@ -59,9 +62,13 @@ export const attemptSchema = z.strictObject({
   steps: z.array(stepSchema),
   screenshot: hashSchema.optional(),
   observations: attemptObservationsSchema.optional(),
+  sourceAttemptId: label.optional(),
+  expectedFailure: z.boolean().optional(),
 })
 export const flowSchema = z.strictObject({
   id: label, name: label, status, attempts: z.array(attemptSchema),
+  testId: z.string().min(1).max(16384).optional(),
+  targetId: label.optional(),
 })
 export const runSchema = z.strictObject({
   version: z.literal(1),
@@ -73,6 +80,8 @@ export const runSchema = z.strictObject({
   viewport: z.strictObject({ width: z.int().positive(), height: z.int().positive() }).optional(),
   branch: label.optional(),
   commit: label.optional(),
+  job: label.optional(),
+  sourceRunId: label.optional(),
   flows: z.array(flowSchema),
 })
 

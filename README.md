@@ -2,8 +2,19 @@
 
 Review the web tests you already run with `e2e@0.26.1` and `@e2e-dev/web@0.17.2`. Inspect recorded steps in **Runs**, add screenshots where you need them, and compare checkpoints against an approved run.
 
+**Already have a report?** [Start with your existing suite](docs/adoption.md). From the full dashboard directory, run `npm ci` and `npm run build` once with Node.js 24.8 or later in the 24.x line. Then open a trusted, completed report:
+
+```sh
+npm run review -- /absolute/path/to/.e2e/report.json
+```
+
+Use the actual report path if you changed the output directory. Keep `results/` beside the report for attached images. Open the printed loopback link. This temporary review doesn't install anything in the test project, run tests, upload evidence, or file issues. It shows the saved result, not the outcome of a later command. Press Ctrl+C to discard the review.
+
 - **Public walkthrough:** Explore **Map**, **Runs**, and **Issues** with synthetic Paper Shop samples. No sign-in. The [static demo](#build-the-public-walkthrough) has no API, uploads, live Board, Factory sync, or private team data.
-- **[Run the full product locally](#run-locally)** without an account. [Try the Paper Shop pilot](#sync-a-run) or [connect your own tests](#instrument-your-tests). Upload runs, approve baselines, and manage bugs on your local Board.
+- **[Run locally](#run-locally)** without an account. [Try the Paper Shop pilot](#sync-a-run) or [connect your own tests](#instrument-your-tests). Upload runs, approve baselines, and manage bugs on your local Board.
+- **[Self-host a private team workspace](docs/team.md)** on one Linux host. Sign in individually, grant project roles, and connect existing suites with the [installable reporter](docs/team.md#connect-an-existing-suite) and [CI example](examples/team-ci/README.md). No hosted service or npm publication is required.
+
+Team mode is a release candidate. Use `npm run team:start` only after setting up the production build, private workspace, and TLS. The local instructions below use a different launcher and upload token. Never expose the local launcher, full backend, or private results on the public walkthrough domain.
 
 ## Run locally
 
@@ -45,13 +56,13 @@ npm run pilot
 The pilot serves a synthetic shop on loopback. All three tests pass in the first run. The pilot then changes the receipt and total: the screenshot and text assertions **should fail** while the cart test still passes. The pilot checks the runner exit codes, not delivery. Look for two `e2e-flow: uploaded` messages. If you see `Board bugs pending`, the run reached the dashboard but filing needs a retry.
 
 1. Open **Runs**. Both runs appear automatically. Select the passing run, review it, then choose **Approve as baseline** and **Confirm approval**.
-2. Select the failed run and open **Map**. Choose **Review 3 failed steps**. Use **Next failure** and **Previous failure** to inspect the screenshot mismatch and the two steps reporting the same receipt total error. The test expected `$24.00` and saw `$42.00`.
-3. At **Receipt total → Confirm**, choose **Open diff** to see where the receipt changed. Close the viewer and choose **Motion** to compare the approved 220 ms ease-out animation with the current 650 ms ease-in animation.
+2. Select the failed run and open **Map**. On desktop, use **Next failure** and **Previous failure** to inspect the screenshot mismatch and the two steps reporting the same receipt total error. The test expected `$24.00` and saw `$42.00`.
+3. At **Receipt total → Confirm**, choose **Compare** to see where the receipt changed. Close the viewer and inspect **Motion** under **More evidence** to compare the approved 220 ms ease-out animation with the current 650 ms ease-in animation.
 4. Open **Board**. Look for two unassigned bugs in **To do**, one for the screenshot assertion and one for the total. Choose **Open evidence** to see the corresponding failure in **Issues**. Map counts failed steps, not separate defects.
 
 ## Follow incoming runs
 
-The public walkthrough shows a fixed sample. In the full app, Next.js checks read access before rendering private run history into the page. The dashboard checks for updates every 10 seconds while the tab is visible. It pauses those checks in hidden tabs and checks again when you return. You don't need to reload the page.
+The public walkthrough shows a fixed sample. Team mode checks membership before serving project data. In single-user mode, Next.js checks local access before rendering history into the page. The local dashboard checks for updates every 10 seconds while the tab is visible. It pauses those checks in hidden tabs and checks again when you return. You don't need to reload the page.
 
 **Map** and **Runs** follow the latest run by start time. If you select a run, screen, or step, the dashboard keeps your selection when a newer run arrives. Choose **New run available** to switch when you're ready. Uploads never change the approved baseline.
 
@@ -61,11 +72,13 @@ The public walkthrough shows a fixed sample. In the full app, Next.js checks rea
 
 ### Review existing web tests
 
-Follow the [reporter setup](extension/README.md) to add `flowReporter({ project, browser, viewport })` alongside your existing reporters in `e2e.config.ts`. Keep your test definitions and web engine. Run `npx e2e run` as usual. You don't need checkpoints to see a journey in **Runs**.
+For ongoing local review, [install the reporter tarball](extension/PACKAGE.md) and import `flowReporter` from `e2e-flow-reporter`. Append `flowReporter()` to your existing `reporters` in `e2e.config.ts`. If you used the default console output, set `reporters: ['list', flowReporter()]`. Keep your command, tests, retries, and web engine. Run your suite as usual, then run the printed `npm run review -- --bundle …` command from the built dashboard directory. The shorthand saves locally even if upload settings exist.
 
 For each attempt, **Runs** keeps the recorded step order, parent relationships, step kinds, and API names when available. You can distinguish actions from assertions and inspect nested `test.step` groups. The runner decides which checks passed or failed. A missing image doesn't change the result.
 
-Use a stable project, browser, and viewport. The reporter tries to upload by default. For local sync, set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173` and use the same `E2E_FLOW_UPLOAD_TOKEN` as the local server. If your tests live in another directory, set both values there too. Don't include a path, query, credentials, or fragment in the URL. Only use a hosted origin for a [separately protected private deployment](#host-privately-on-vercel).
+Use a stable project and the actual browser and viewport of one target per run. For a [saved report](docs/team.md#recover-without-rerunning-tests), pass the original `--browser` and `--viewport` on import. In team mode, a run missing either value is review-only. You can't compare it, approve it as a baseline, or use it to verify a fix.
+
+To request delivery, use `flowReporter({ project, browser, viewport })` with an explicit project. For single-user sync, leave `E2E_FLOW_PROJECT` unset, set `E2E_FLOW_URL` in the runner to `http://127.0.0.1:5173`, and use the same `E2E_FLOW_UPLOAD_TOKEN` as the local server. If your tests live in another directory, set both values there too. Don't include a path, query, credentials, or fragment in the URL. For team sync, use [project-scoped signing keys](docs/team.md#register-a-runner) and the private HTTPS origin instead.
 
 Set `sync: false` to save bundles under `.e2e-flow/bundles/` without uploading. The pilot sets `sync` from `PILOT_SYNC`.
 
@@ -73,13 +86,12 @@ Set `sync: false` to save bundles under `.e2e-flow/bundles/` without uploading. 
 
 Action images are off by default. Enable them only for synthetic tests on trusted pages. The web adapter uses e2e's secure-field masking, but visible text, echoed values, and other page content can still appear. Hide sensitive content before capture. The adapter doesn't upload video.
 
-In `e2e.config.ts`, wrap the web engine and enable `observations` on the reporter. `allowedOrigins` must list the exact HTTPS or loopback HTTP origins of the app under test and its frames, not the dashboard. This example assumes `extension/` is beside the config and the app is already running:
+In `e2e.config.ts`, wrap the web engine and enable `observations` on the reporter. `allowedOrigins` must list the exact HTTPS or loopback HTTP origins of the app under test and its frames, not the dashboard. This example assumes the reporter package is installed and the app is already running:
 
 ```ts
 import { defineConfig } from 'e2e'
 import { web } from '@e2e-dev/web'
-import { observeWeb } from './extension/observations.ts'
-import { flowReporter } from './extension/reporter.ts'
+import { flowReporter, observeWeb } from 'e2e-flow-reporter'
 
 const origin = 'http://127.0.0.1:3000'
 const viewport = { width: 900, height: 600 }
@@ -90,13 +102,11 @@ export default defineConfig({
     app: { url: origin },
     engine: observeWeb(web({ viewport }), { enabled: true, allowedOrigins: [origin] }),
   }],
-  reporters: ['list', flowReporter({
-    project: 'Shop', browser: 'chromium', viewport, observations: true, sync: false,
-  })],
+  reporters: ['list', flowReporter({ observations: true })],
 })
 ```
 
-`enabled` controls local capture. `observations` includes the images in the bundle. Turning off only the reporter option doesn't stop local capture. This example keeps the bundle private on disk. Review it, then use `npm run retry -- RUN_ID` from this checkout with your upload destination and credentials configured.
+`enabled` controls local capture. `observations` includes the images in the bundle. Turning off only the reporter option doesn't stop local capture. This example keeps the bundle on disk. Follow the printed local review command. For [signed delivery](docs/team.md#connect-an-existing-suite), add `observations: true` to the explicit project configuration instead.
 
 In **Runs**, the attempt gallery shows images after supported actions such as opening a page or clicking a button. These images don't identify an exact step or prove the destination finished loading. The reporter requires matching run and attempt IDs and excludes shared serial sessions. See [web observations](extension/observations.md) for supported actions, origin checks, and limits.
 
@@ -107,6 +117,8 @@ Use a checkpoint when you need evidence at a particular step, a shared screen on
 Enable `observeMotion` in the web engine's `initScripts` for motion. The default selector `[data-flow]` samples computed foreground and background colors, fonts, and image references. Pass a CSS selector as the third argument to change the sample. The probe samples up to 64 elements and 128 browser animation or transition events per interval. It doesn't inspect canvas or video internals.
 
 ## Troubleshoot missing runs
+
+For team runs, check [CI delivery status and recovery](docs/team.md#recover-without-rerunning-tests). The commands below use the single-user source checkout.
 
 The uploader verifies SHA-256 hashes, sends each PNG, then publishes the run manifest. Only published runs appear in the dashboard.
 
@@ -120,9 +132,9 @@ The uploader verifies SHA-256 hashes, sends each PNG, then publishes the run man
 
 The dashboard opens on **Map** with the latest run. Choose a project and run, then filter by flow. In the pilot, select the **Review cart** title to inspect visits from different flows, including the return after **Edit quantity → Save changes**. Select a thumbnail instead to open the original screenshot.
 
-On a phone, follow the focused path one screen at a time. Choose **View all paths** for the graph and **Focus path** to return. On the graph, zoom or choose **Fit** to see the full journey.
+On a phone, follow the focused path one screen at a time. Choose **Journey map**, then **View all paths** for the overview.
 
-Failure review includes assertions with no screen of their own. **View step** opens the exact step in **Runs**. Expand **Runner details** for the original error text or expand a group of runner steps in **Journey** to inspect individual actions. **Back to map** returns to the selected visit when one exists.
+Failure review includes assertions with no screen of their own. **Step details** opens the exact step in **Runs**. Expand **Runner details** for the original error text or expand a group of runner steps in **Journey** to inspect individual actions. **Back to map** returns to the selected visit when one exists.
 
 To join observations of the same screen, assign a stable `screenId` at each checkpoint. Supply the incoming `action` on the destination after the real interaction:
 
@@ -146,12 +158,14 @@ Click a screenshot thumbnail in **Map**, **Runs** or **Issues** to open the full
 **Issues** lists failed steps first, followed by steps that only changed. A step that both failed and changed appears once. Choose **All runs** to search across runs, or narrow the list by flow, evidence, or search text. Filtering by **Motion** opens the motion timeline unless a direct link specifies another view. On a desktop, details open alongside the list. On a phone, choose **Back to issues** to return to the filtered list. **Open in Runs** takes you to the recorded step.
 
 1. In **Runs**, choose a run, flow and step. Without a baseline, the viewer shows observations only. Missing screenshots and incompatible dimensions are not passing comparisons.
-2. Check the whole reference run. Choose **Approve as baseline** and confirm to change the reference for the entire team. Uploading a newer run doesn't replace it.
+2. Check the whole reference run. Choose **Approve as baseline** and confirm. Team mode requires a reviewer and keeps references separate by project, browser, and viewport. Uploading a newer run doesn't replace the reference.
 3. Choose a different run. **Highlight diff** marks changed RGBA pixels in pink. The viewer compares decoded images of equal dimensions without a tolerance. Browser, font and viewport differences can change rendering even when application code hasn't changed.
 
 Comparison uses project, browser and viewport, then flow ID, attempt number, step name and checkpoint name. Repeated names match by occurrence. A different screenshot hash flags a different capture, even if the decoded pixels match. Motion bars show start and delay on the browser timeline. Duration, delay, easing and added or removed animations flag changes; start times can vary between runs. Brand values follow DOM observation order. Missing instrumentation can't be reconstructed from an old run.
 
 ## Track failures on Board
+
+In [team mode](docs/team.md#review-and-verify-a-failure), repeated matching failures can add occurrences to the same issue. Assign the work, inspect a later matching pass, and explicitly verify the fix. The project Board is part of the workspace; no external Board or Factory service is required.
 
 When you upload a new failed web run, the server creates one unassigned bug per distinct failure on your local Board or, for the private hosted app, in `work/factory-hackathon`. A change on a passing step doesn't create a bug. A later run can file the same failure again. Automatic cards use a safe title and a link to the recorded step when available. They don't copy raw logs, screenshots, or customer values, and they don't opt into Factory sync. A link doesn't grant dashboard access.
 
@@ -162,6 +176,8 @@ Check **Board** before adding another bug. To report a change manually, choose *
 Local cards stay on your computer. The hosted Board and Factory instructions in the Board guide apply only to private deployments. Check the Board audience before uploading to one. The project selector changes which run you inspect, not who can read the data. Use opaque run IDs because evidence links contain them.
 
 ## Move run history
+
+For a team installation, [back up the stopped workspace](docs/team.md#back-up-and-restore). The single-user export below isn't a backup of accounts, access, or Board state.
 
 Choose **Export** from Map, Runs, or Issues. On narrow screens, open **Run actions** first. The downloaded `e2e-flow.zip` contains `runs/`, referenced `assets/`, and the optional `baseline.json`. Board cards aren't part of run history.
 
@@ -182,7 +198,7 @@ Publish only `demo/out/` after a successful build. It contains the reviewed synt
 
 ## Host privately on Vercel
 
-**Private operators only.** Skip this section for the public walkthrough and local use. The team setup below and the hosted instructions in the [server guide](server/README.md) require a private deployment. Never apply them to the public demo project. Shared team credentials don't expire automatically. Before expanding team access, rotate the secrets, require sign-in, enforce workspace and project permissions on the server for all data, API requests, and Board operations, and give each project's runner a separate identity.
+**Legacy private deployments only.** Skip this section for the public walkthrough, local use, and the [self-hosted team workspace](docs/team.md). The hosted adapter and the Vercel instructions in the [server guide](server/README.md) require a separate private deployment. Never apply them to the public demo project. Shared credentials don't expire automatically. Before expanding access, rotate the secrets, require sign-in, enforce workspace and project permissions on the server for all data, API requests, and Board operations, and give each project's runner a separate identity.
 
 1. Use an isolated private project without automatic deployments. **Before the first deployment**, enable Vercel Authentication for **All Deployments**, including production and custom domains. If you can't verify that protection, stop. This prototype has no separate app sign-in.
 2. Connect a private Blob store to the intended environments. Grant the Vercel project read and write access through OIDC and set `BLOB_STORE_ID` to that store's ID. The Blob SDK uses the project's OIDC token with this ID. If you use `BLOB_READ_WRITE_TOKEN` instead, keep it server-side. Confirm the project identity also has Board access for the channel above. Never send either service's credentials to the browser.

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Paper Shop order</title>
+<style>
+  @font-face { font-family: Inter; src: url(/inter.woff2); font-weight: 100 900 }
+  body { margin: 0; background: #f1f3fa; color: #141d36; display: grid; place-items: center; height: 100vh; font: 16px Inter }
+  main { background: white; width: 344px; padding: 32px; border-radius: 20px; box-shadow: 0 12px 60px #1014290d }
+  header { font-weight: 750; color: ACCENT; font-size: 13px; letter-spacing: 1px }
+  h1 { font-size: 28px; letter-spacing: -1px; margin: 24px 0 }
+  p { margin: 18px 0; display: flex; justify-content: space-between }
+  button { margin-top: 16px; border: 0; border-radius: 8px; background: ACCENT; color: white; width: 100%; font: 650 16px Inter; padding: 14px }
+  button:hover { cursor: pointer }
+  strong { color: ACCENT }
+  @keyframes enter { from { opacity: .2; transform: translateY(5px) } to { opacity: 1; transform: translateY(0) } }
+  #receipt { animation: enter 180ms ease-out both }
+</style>
+<main>
+  <header data-flow="brand">PAPER SHOP</header>
+  <section id="checkout">
+    <h1>Review order</h1>
+    <p>Grid notebook <span data-testid="summary">2 × $12.00</span></p>
+    <button data-flow="confirm">Confirm order</button>
+  </section>
+  <section hidden id="receipt" data-flow="receipt">
+    <h1>Order confirmed</h1>
+    <p>Grid notebook <span>2 × $12.00</span></p>
+    <p>Total paid <strong data-flow="amount" data-testid="total">TOTAL</strong></p>
+  </section>
+</main>
+<script>
+  document.querySelector('button').onclick = () => {
+    document.querySelector('#checkout').hidden = true
+    document.querySelector('#receipt').hidden = false
+  }
+</script>
+</html>
