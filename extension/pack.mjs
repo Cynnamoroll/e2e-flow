@@ -12,6 +12,7 @@ const manifest = {
   description: 'Local and team journey reporter for e2e web suites',
   engines: { node: '>=24.8.0 <25' },
   peerDependencies: { e2e: '0.26.1', '@e2e-dev/web': '0.17.2' },
+  peerDependenciesMeta: { '@e2e-dev/web': { optional: true } },
   dependencies: { zod: '4.6.7', ajv: '8.20.0', 'ajv-formats': '3.0.1' },
   exports: { '.': { types: './extension/index.d.ts', import: './extension/index.js' } },
   bin: { 'e2e-flow': 'extension/cli.js' },

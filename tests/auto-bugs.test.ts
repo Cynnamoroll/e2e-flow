@@ -12,6 +12,7 @@ import { boardStore, openBoard } from '../server/board.ts'
 import { publishRun } from '../server/bug-delivery.ts'
 import { encode, runKey } from '../server/history.ts'
 import { openStore } from '../server/storage.ts'
+import { boardEvidence } from '../server/team/board-evidence.ts'
 import type { Run, Step } from '../shared/schema.ts'
 
 let dir: string
@@ -218,4 +219,137 @@ test('backfill is team-only, same-origin and limited to one exact stored manifes
   for (let i = 0; i < 2; i++) assert.deepEqual(await post(body), { status: 200, body: { count: 1 } })
   assert.deepEqual((await cards(run.id)).map(c => c.url), ['/#issues?run=recover&step=1'])
   assert.deepEqual(await cards('unrelated'), [])
+})
+
+test('auto-bugs use platform-accurate titles and file visual blocker bugs even when assertions pass', async () => {
+  for (const [platform, expectedLabel] of [
+    ['ios', 'iOS'],
+    ['android', 'Android'],
+    ['macos', 'macOS'],
+    ['windows', 'Windows'],
+    ['electron', 'Electron'],
+    ['web', 'Web'],
+  ] as const) {
+    const failedRun: Run = {
+      ...report(`plat-${platform}`, [failed]),
+      target: { platform },
+    }
+    await ensureFailureBugs(failedRun)
+    const filed = await cards(failedRun.id)
+    assert.equal(filed.length, 1)
+    assert.equal(filed[0].title, `${expectedLabel} failure · Flow 1 · Attempt 1 · Step 1`)
+
+    const infraRun: Run = {
+      ...report(`infra-${platform}`, []),
+      flows: [],
+      target: { platform },
+    }
+    await ensureFailureBugs(infraRun)
+    const infraFiled = await cards(infraRun.id)
+    assert.equal(infraFiled.length, 1)
+    assert.equal(infraFiled[0].title, `${expectedLabel} run failed`)
+  }
+
+  // Passing assertions with a step-level blocker finding deliver through real publishRun AND team boardEvidence.
+  const visualBlockerRun: Run = {
+    version: 1,
+    id: 'ios-visual-blocker',
+    startedAt: '2026-01-01T00:00:00Z',
+    durationMs: 25,
+    status: 'passed',
+    project: 'mobile-app',
+    target: { platform: 'ios', device: 'iPhone 16' },
+    flows: [{
+      id: 'checkout',
+      name: 'Checkout',
+      status: 'passed',
+      target: { platform: 'ios', device: 'iPhone 16' },
+      attempts: [{
+        status: 'passed',
+        durationMs: 25,
+        steps: [{
+          name: 'Pay',
+          status: 'passed',
+          durationMs: 25,
+          checkpoints: [{
+            name: 'Pay',
+            screenshot: 'a'.repeat(64),
+            findings: [{
+              id: 'overlap-1',
+              source: 'deterministic',
+              category: 'overlap',
+              severity: 'blocker',
+              title: 'SECRET-OVERLAP-TITLE',
+              detail: 'button #1 overlaps button #2 by 40x24px',
+            }],
+          }],
+        }],
+      }],
+    }],
+  }
+  const receipt = await publishRun(openStore(), visualBlockerRun)
+  assert.deepEqual(receipt, { runId: visualBlockerRun.id, created: true })
+  const blockerCards = await cards(visualBlockerRun.id)
+  assert.equal(blockerCards.length, 1)
+  assert.equal(blockerCards[0].title, 'iOS visual blocker · Flow 1 · Attempt 1 · Step 1')
+  assert.equal(blockerCards[0].url, '/#issues?run=ios-visual-blocker&step=0')
+  assert.doesNotMatch(JSON.stringify(blockerCards), /SECRET-OVERLAP-TITLE/)
+
+  // Team boardEvidence also emits platform-accurate visual blockers (not hardcoded Web).
+  const teamEvidence = boardEvidence(visualBlockerRun)
+  assert.equal(teamEvidence.length, 1)
+  assert.equal(teamEvidence[0].title, 'iOS visual blocker · Flow 1 · Attempt 1 · Step 1')
+
+  // Run-level blocker uses structured category, never raw finding title text.
+  const runBlockerOnly: Run = {
+    ...visualBlockerRun,
+    id: 'android-run-blocker',
+    target: { platform: 'android', device: 'Pixel 9' },
+    flows: [{
+      ...visualBlockerRun.flows[0],
+      target: { platform: 'android', device: 'Pixel 9' },
+      attempts: [{ status: 'passed', durationMs: 25, steps: [{ name: 'Pay', status: 'passed', durationMs: 25, checkpoints: [] }] }],
+    }],
+    findings: [{
+      id: 'run-b-1',
+      source: 'vision-ai',
+      category: 'failing-ui',
+      severity: 'blocker',
+      title: 'PRIVATE-USER-DATA-IN-TITLE',
+      detail: 'App crashed',
+    }],
+  }
+  await ensureFailureBugs(runBlockerOnly)
+  const runBlockerCards = await cards(runBlockerOnly.id)
+  assert.equal(runBlockerCards.length, 1)
+  assert.equal(runBlockerCards[0].title, 'Android visual blocker · failing-ui')
+  assert.doesNotMatch(JSON.stringify(runBlockerCards), /PRIVATE-USER-DATA/)
+
+  // Passing run with only non-blocker (issue/polish) findings does not file a bug.
+  const issueOnlyRun: Run = {
+    ...visualBlockerRun,
+    id: 'ios-issue-only',
+    flows: [{
+      ...visualBlockerRun.flows[0],
+      attempts: [{
+        ...visualBlockerRun.flows[0].attempts[0],
+        steps: [{
+          ...visualBlockerRun.flows[0].attempts[0].steps[0],
+          checkpoints: [{
+            name: 'Pay',
+            screenshot: 'a'.repeat(64),
+            findings: [{
+              id: 'brand-1',
+              source: 'deterministic',
+              category: 'brand-drift',
+              severity: 'issue',
+              title: 'Off-brand color',
+              detail: 'Unexpected magenta color',
+            }],
+          }],
+        }],
+      }],
+    }],
+  }
+  assert.equal(await fileFailureBugs(issueOnlyRun, async () => assert.fail('unexpected Board')), 0)
 })

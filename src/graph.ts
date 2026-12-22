@@ -1,6 +1,6 @@
 import type { Run, Status } from '../shared/schema'
-import { sameComparisonScope } from '../shared/scope.ts'
-import { failureIndices, isDistinctChange, review, type Entry } from './review.ts'
+import { flowScope, hasComparisonScope, sameComparisonScope } from '../shared/scope.ts'
+import { failureIndices, isDistinctChange, matchesTargetFilter, review, scopedBaselinesMap, type Entry } from './review.ts'
 
 export type Visit = {
   flow: string
@@ -141,18 +141,29 @@ export function edgeVisitIndex(edge: GraphEdge | GraphEdge[], destination: 'from
   return destination === 'to' ? arrival.index : arrival.fromIndex
 }
 
-export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Graph {
+export function buildGraph(
+  run: Run,
+  runs: Run[],
+  baselineId: string | null,
+  targetFilter = '',
+  baselinesByScope?: Record<string, string>,
+): Graph {
   const nodes = new Map<string, GraphNode>()
   const edges = new Map<string, GraphEdge>()
   const lanes: GraphLane[] = []
   const issues: Visit[] = []
-  const rows = review(run, runs.find(item => item.id === baselineId))
+  const scopedBaselines = scopedBaselinesMap(runs, baselinesByScope)
+  const rows = review(run, runs.find(item => item.id === baselineId), scopedBaselines)
   let lane: GraphLane
   let tagged = false
   let previous: { id: string; index: number } | undefined
 
+  const flowMatchesFilter = (owner: Run, flow: Run['flows'][number]) =>
+    !targetFilter || matchesTargetFilter({ target: flow.target ?? owner.target, browser: owner.browser }, targetFilter)
+
   rows.forEach((entry, index) => {
     const flow = run.flows[entry.flowIndex]
+    if (!flowMatchesFilter(run, flow)) return
     const attempt = entry.attemptIndex === undefined ? undefined : flow.attempts[entry.attemptIndex]
     const prior = rows[index - 1]
     if (prior?.flowIndex !== entry.flowIndex || prior.attemptIndex !== entry.attemptIndex) {
@@ -210,12 +221,25 @@ export function buildGraph(run: Run, runs: Run[], baselineId: string | null): Gr
   }
 
   // Only selected-run topology is drawn. Repeated visits or retries count once per run.
+  // Match compatibility per flow scope so mixed runs and active target filters count accurately.
+  const activeScopes = run.flows
+    .filter(flow => flowMatchesFilter(run, flow))
+    .map(flow => flowScope(run, flow))
+    .filter(hasComparisonScope)
+  if (!activeScopes.length && !targetFilter && hasComparisonScope(run)) activeScopes.push(run)
+
   const counted = new Set<string>()
   for (const other of [run, ...runs]) {
-    if (counted.has(other.id) || run.project !== other.project || !sameComparisonScope(run, other)) continue
+    if (counted.has(other.id) || run.project !== other.project) continue
+    const matchingFlows = other.flows.filter(flow => {
+      if (!flowMatchesFilter(other, flow)) return false
+      const otherScope = flowScope(other, flow)
+      return activeScopes.some(active => sameComparisonScope(active, otherScope))
+    })
+    if (!matchingFlows.length) continue
     counted.add(other.id)
     const observed = new Set<GraphNode | GraphEdge>()
-    for (const flow of other.flows) for (const attempt of flow.attempts) {
+    for (const flow of matchingFlows) for (const attempt of flow.attempts) {
       let from: string | undefined
       for (const step of attempt.steps) for (const { screenId, action } of step.checkpoints) {
         if (screenId) {

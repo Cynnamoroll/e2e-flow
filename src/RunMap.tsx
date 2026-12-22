@@ -7,13 +7,19 @@ import { areaName, buildGraph, mapStatuses, searchMap, type Visit } from './grap
 import MapCanvas, { Status } from './MapCanvas'
 import MapEvidence from './MapEvidence'
 import { mapSelection } from './mapSelection'
-import { runLabel } from './review'
-import { RunSelector } from './RunSelector'
+import { resolveBaselineId, runLabel, runPlatformLabel, runVerdict, targetFilterOptions } from './review'
+import { PlatformFilter, RunSelector } from './RunSelector'
 import { useWorkspace } from './Workspace'
 import { useViewer } from './Viewer'
 import { journeyGallery } from './Visual'
 
-export type MapProps = { runs: Run[]; baselineId: string | null; route: string; report: (issue: Issue) => void }
+export type MapProps = {
+  runs: Run[]
+  baselineId: string | null
+  baselinesByScope?: Record<string, string>
+  route: string
+  report: (issue: Issue) => void
+}
 type Selection = ReturnType<typeof mapSelection>
 
 function FlowPicker({ run, selection }: { run: Run; selection: Selection }) {
@@ -117,11 +123,21 @@ function BugJumper({ selection }: { selection: Selection }) {
   </nav>
 }
 
-function Toolbar({ run, runs, baseline, selection }: { run: Run; runs: Run[]; baseline?: Run; selection: Selection }) {
+function Toolbar({ run, runs, baseline, selection, targetFilter, onTargetFilterChange }: {
+  run: Run
+  runs: Run[]
+  baseline?: Run
+  selection: Selection
+  targetFilter: string
+  onTargetFilterChange: (value: string) => void
+}) {
   const team = useWorkspace()
   const latest = run.id === (team ? team.history.latestId : runs[0].id)
   const { base, filters, visible, area, status, changed, failureScope } = selection
   const areas = Array.from(new Set(selection.nodes.map(n => n.area).filter((a): a is string => !!a)))
+  const runHref = (id: string) => `#map?run=${encodeURIComponent(id)}`
+  const hasPlatformFilter = targetFilterOptions(team ? team.history.summaries : runs).length > 0
+  const verdict = runVerdict(run)
   function filter(key: string, value: string) {
     const next = new URLSearchParams(filters)
     if (value) next.set(key, value)
@@ -131,10 +147,18 @@ function Toolbar({ run, runs, baseline, selection }: { run: Run; runs: Run[]; ba
   return <header className="map-toolbar">
     <div className="map-caption">
       <h1 tabIndex={-1}>Flow map</h1>
-      <label className="map-run" title={runLabel(run)}>
-        {latest ? 'Latest run' : 'Switch run'}<ChevronDown size={16}/>
-        <RunSelector run={run} runs={runs} link={id => `#map?run=${encodeURIComponent(id)}`}/>
-      </label>
+      <div className="map-run-controls">
+        {hasPlatformFilter && <label className="map-flow map-platform-control">
+          <PlatformFilter run={run} runs={runs} link={runHref} value={targetFilter} onChange={onTargetFilterChange} className="map-platform-select"/>
+          <ChevronDown size={16}/>
+        </label>}
+        <label className="map-run" title={runLabel(run)}>
+          {latest ? 'Latest run' : 'Switch run'}<ChevronDown size={16}/>
+          <RunSelector run={run} runs={runs} link={runHref} targetFilter={targetFilter} showFilter={false} showBadges={false}/>
+        </label>
+        <span className="badge platform-badge">{runPlatformLabel(run)}</span>
+        <span className="badge verdict-badge" data-verdict={verdict.verdict}>{verdict.label}</span>
+      </div>
       <span className="map-count">
         {visible.nodes.length} {visible.nodes.length === 1 ? 'screen' : 'screens'} · {visible.edges.length} {visible.edges.length === 1 ? 'transition' : 'transitions'}
       </span>
@@ -198,12 +222,25 @@ function Drawer({ run, selection, report, baseline, runCount, phone }: React.Com
   </aside>
 }
 
-export function RunMap({ run, runs, baselineId, route, report, phone = false }: MapProps & { run: Run; phone?: boolean }) {
+export function RunMap({ run, runs, baselineId, baselinesByScope, route, report, phone = false, targetFilter: controlledFilter, onTargetFilterChange }: MapProps & {
+  run: Run
+  phone?: boolean
+  targetFilter?: string
+  onTargetFilterChange?: (value: string) => void
+}) {
+  const [localFilter, setLocalFilter] = useState('')
+  const targetFilter = controlledFilter ?? localFilter
+  const setTargetFilter = onTargetFilterChange ?? setLocalFilter
+  const activeBaselineId = resolveBaselineId(run, baselineId, baselinesByScope, targetFilter)
   const open = useViewer()
-  const graph = useMemo(() => buildGraph(run, runs, baselineId), [run, runs, baselineId])
+  const graph = useMemo(
+    () => buildGraph(run, runs, activeBaselineId, targetFilter, baselinesByScope),
+    [run, runs, activeBaselineId, targetFilter, baselinesByScope],
+  )
   const selection = useMemo(() => mapSelection(graph, run, route), [graph, run, route])
   const { index, entries, visible, drawer, visitLink, overview, nodes } = selection
-  const baseline = runs.find(r => r.id === baselineId)
+  const baseline = runs.find(r => r.id === activeBaselineId)
+  const entryBaseline = (selection.entry?.baselineId && runs.find(r => r.id === selection.entry!.baselineId)) || baseline
   const cacheKey = JSON.stringify([run.project, phone, selection.filters.toString()])
   const pinned = visible.nodes.find(n => n.id === selection.entry?.capture?.screenId)?.visits.find(v => v.index === index)
   if (selection.missing) {
@@ -227,7 +264,7 @@ export function RunMap({ run, runs, baselineId, route, report, phone = false }: 
   return <div className="map-view" data-map-location={selection.here} data-phone-location={phone && !drawer ? overview : undefined}>
     <div className="map-workspace" inert={phone && drawer}>
       <div className="map-stage" data-graph={!!visible.nodes.length}>
-        <Toolbar {...{ run, runs, baseline, selection }}/>
+        <Toolbar {...{ run, runs, baseline, selection, targetFilter, onTargetFilterChange: setTargetFilter }}/>
         {!!visible.nodes.length && !(phone && drawer) && <MapCanvas key={cacheKey} nodes={visible.nodes} edges={visible.edges}
           {...{ cacheKey, pinned, phone }} failing={selection.status === 'Failing paths'}
           select={i => { location.hash = visitLink(i) }}
@@ -245,6 +282,6 @@ export function RunMap({ run, runs, baselineId, route, report, phone = false }: 
         {lane.visits.map(row)}
       </section>)}
     </div>
-    {drawer && <Drawer {...{ run, baseline, selection, report, phone }} runCount={graph.runCount}/>}
+    {drawer && <Drawer {...{ run, baseline: entryBaseline, selection, report, phone }} runCount={graph.runCount}/>}
   </div>
 }

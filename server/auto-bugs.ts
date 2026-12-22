@@ -1,5 +1,6 @@
+import { computeVerdict } from '../shared/analyze.ts'
 import type { Run, Step } from '../shared/schema.ts'
-import { review, type Entry } from '../src/review.ts'
+import { formatPlatform, review, type Entry } from '../src/review.ts'
 import { openBoard } from './board.ts'
 
 function nativeRepeats(run: Run) {
@@ -50,21 +51,55 @@ function repeatedAssertion(run: Run, entry: Entry, repeats: Set<Step>) {
 }
 
 export async function fileFailureBugs(run: Run, connect = openBoard): Promise<number> {
-  if (run.status !== 'failed') return 0
+  const entries = review(run)
+  const blockerSteps = entries
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.findings.some(f => f.severity === 'blocker'))
+  const runBlockers = (run.findings ?? []).filter(f => f.severity === 'blocker')
+  const verdict = run.verdict ?? computeVerdict(run)
+  const hasBlockers = blockerSteps.length > 0 || runBlockers.length > 0
+  if (run.status !== 'failed' && (!hasBlockers || verdict !== 'failed')) return 0
+
+  const runPlatform = formatPlatform(run.target?.platform)
   const board = await connect()
   const repeats = nativeRepeats(run)
+  const filedSteps = new Set<number>()
   let count = 0
-  for (const [index, entry] of review(run).entries()) {
-    if (!entry.failure || entry.passed || repeatedAssertion(run, entry, repeats)) continue
+
+  if (run.status === 'failed') {
+    for (const [index, entry] of entries.entries()) {
+      if (!entry.failure || entry.passed || repeatedAssertion(run, entry, repeats)) continue
+      const flowPlatform = formatPlatform(run.flows[entry.flowIndex]?.target?.platform ?? run.target?.platform)
+      const attempt = entry.attemptIndex === undefined ? '' : ` · Attempt ${entry.attemptIndex + 1}`
+      const title = `${flowPlatform} failure · Flow ${entry.flowIndex + 1}${attempt} · Step ${index + 1}`
+      const params = new URLSearchParams({ run: run.id, step: String(index) })
+      await board.ensureBug(title, `/#issues?${params}`)
+      filedSteps.add(index)
+      count++
+    }
+  }
+
+  for (const { entry, index } of blockerSteps) {
+    if (filedSteps.has(index)) continue
+    const flowPlatform = formatPlatform(run.flows[entry.flowIndex]?.target?.platform ?? run.target?.platform)
     const attempt = entry.attemptIndex === undefined ? '' : ` · Attempt ${entry.attemptIndex + 1}`
-    const title = `Web failure · Flow ${entry.flowIndex + 1}${attempt} · Step ${index + 1}`
+    const title = `${flowPlatform} visual blocker · Flow ${entry.flowIndex + 1}${attempt} · Step ${index + 1}`
     const params = new URLSearchParams({ run: run.id, step: String(index) })
     await board.ensureBug(title, `/#issues?${params}`)
+    filedSteps.add(index)
     count++
   }
+
+  if (!count && runBlockers.length > 0) {
+    // Use structured category only so private finding text never enters Board titles.
+    const title = `${runPlatform} visual blocker · ${runBlockers[0].category}`
+    await board.ensureBug(title, `/#runs?${new URLSearchParams({ run: run.id })}`)
+    return 1
+  }
+
   // An infrastructure failure may have no step or attempt to select in Issues.
-  if (!count) {
-    await board.ensureBug('Web run failed', `/#runs?${new URLSearchParams({ run: run.id })}`)
+  if (!count && run.status === 'failed') {
+    await board.ensureBug(`${runPlatform} run failed`, `/#runs?${new URLSearchParams({ run: run.id })}`)
     return 1
   }
   return count

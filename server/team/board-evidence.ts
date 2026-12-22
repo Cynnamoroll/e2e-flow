@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
+import { computeVerdict } from '../../shared/analyze.ts'
 import type { Attempt, Run, Step } from '../../shared/schema.ts'
 import type { TeamOccurrence } from '../../shared/team-board.ts'
 import { hasComparisonScope } from '../../shared/team-history.ts'
-import { review } from '../../src/review.ts'
+import { formatPlatform, review } from '../../src/review.ts'
 
 type Evidence = { occurrence: TeamOccurrence; fingerprint?: string; title?: string }
 
@@ -42,13 +43,20 @@ function identify(run: Run) {
   const repeatedFlows = duplicates(run.flows.map(flow => flow.id))
   const propagated = new Set<Step>()
   const soleParent = new Map<Step, Step>()
-  const comparable = hasComparisonScope(run) && run.browser?.trim().toLowerCase() !== 'unknown'
+  const comparable = hasComparisonScope(run)
   for (const flow of run.flows) {
     // e2e result IDs cover the test, target, agent and repeat. Native step IDs
     // include an attempt ID and position, neither stable across executions.
-    const root = comparable && run.viewport && !repeatedFlows.has(flow.id) &&
+    const flowTarget = flow.target ?? run.target
+    const nonWeb = flowTarget?.platform && flowTarget.platform.toLowerCase() !== 'web'
+    const scopeParts = nonWeb
+      ? [flowTarget.platform, flowTarget.engine ?? null, flowTarget.device ?? null, flowTarget.os ?? null, run.viewport?.width ?? null, run.viewport?.height ?? null]
+      : (run.viewport && run.browser && run.browser.trim().toLowerCase() !== 'unknown'
+        ? [run.browser, run.viewport.width, run.viewport.height]
+        : null)
+    const root = comparable && scopeParts && !repeatedFlows.has(flow.id) &&
       flow.id.trim() && flow.testId?.trim() && flow.targetId?.trim()
-      ? digest([run.project, run.browser, run.viewport.width, run.viewport.height, flow.id, flow.testId, flow.targetId])
+      ? digest([run.project, ...scopeParts, flow.id, flow.testId, flow.targetId])
       : undefined
     for (const attempt of flow.attempts) {
       const uniqueDiagnostic = attempt.error && attempt.steps.filter(step =>
@@ -112,6 +120,8 @@ export function boardEvidence(run: Run): Evidence[] {
     if (step && (used.has(step) || propagated.has(step))) continue
     const key = step && step.native?.kind !== 'step' && paths.get(step)
     const fingerprint = key && !ambiguous.has(key) ? key : undefined
+    const platform = formatPlatform(flow.target?.platform ?? run.target?.platform)
+    const hasBlocker = entry.findings.some(f => f.severity === 'blocker')
     if (entry.failure && !entry.passed && step?.status !== 'skipped' && attempt?.status !== 'skipped' && flow.status !== 'skipped') {
       // Only traverse chains of single failing children. A shared wrapper
       // cannot identify a particular failure, even when messages match.
@@ -131,7 +141,15 @@ export function boardEvidence(run: Run): Evidence[] {
       const retry = attemptIndex === undefined ? '' : ` · Attempt ${attemptIndex + 1}`
       result.push({
         occurrence: item, fingerprint,
-        title: `Web failure · Flow ${flowIndex + 1}${retry} · Step ${position + 1}`,
+        title: `${platform} failure · Flow ${flowIndex + 1}${retry} · Step ${position + 1}`,
+      })
+    } else if (hasBlocker && step?.status !== 'skipped' && attempt?.status !== 'skipped' && flow.status !== 'skipped') {
+      const item = occurrence('issues', index, attemptIndex)
+      if (step) used.add(step)
+      const retry = attemptIndex === undefined ? '' : ` · Attempt ${attemptIndex + 1}`
+      result.push({
+        occurrence: item, fingerprint,
+        title: `${platform} visual blocker · Flow ${flowIndex + 1}${retry} · Step ${index + 1}`,
       })
     } else if (step && fingerprint && entry.passed && !step.error && !entry.failure && flow.status === 'passed' &&
       attempt?.status === 'passed' && flow.attempts.length === 1) {
@@ -139,8 +157,15 @@ export function boardEvidence(run: Run): Evidence[] {
       result.push({ occurrence: occurrence('runs', index, attemptIndex), fingerprint })
     }
   }
-  if (['failed', 'timed-out', 'interrupted'].includes(run.status) && !result.some(row => row.title)) {
-    result.push({ occurrence: occurrence('runs'), title: 'Web run failed' })
+  const runPlatform = formatPlatform(run.target?.platform)
+  const runBlocker = (run.findings ?? []).find(f => f.severity === 'blocker')
+  const verdict = run.verdict ?? computeVerdict(run)
+  if (!result.some(row => row.title)) {
+    if (runBlocker && verdict === 'failed') {
+      result.push({ occurrence: occurrence('runs'), title: `${runPlatform} visual blocker · ${runBlocker.category}` })
+    } else if (['failed', 'timed-out', 'interrupted'].includes(run.status)) {
+      result.push({ occurrence: occurrence('runs'), title: `${runPlatform} run failed` })
+    }
   }
   return result
 }

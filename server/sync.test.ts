@@ -329,6 +329,7 @@ test('manifest-last publication, CLI retry, explicit baseline changes and portab
   assert.deepEqual(Object.keys(files).sort(), [
     `assets/${hash}.png`, 'baseline.json', 'runs/checkout-1.json', 'runs/checkout-2.json',
   ]);
+  assert.deepEqual(JSON.parse(Buffer.from(files['baseline.json']).toString()), { runId: failed.id });
   assert(!Buffer.from(files['runs/checkout-1.json']).toString().includes('\n'));
   const restored = join(root, 'restored');
   for (const [path, bytes] of Object.entries(files)) {

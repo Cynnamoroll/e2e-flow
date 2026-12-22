@@ -2,12 +2,81 @@ import { useEffect, useRef, useState } from 'react'
 import { Expand, SquareSplitHorizontal } from 'lucide-react'
 import { usePhone } from './Phone'
 import { asset, useViewer, type ViewerItem } from './Viewer'
-import type { Run } from '../shared/schema'
+import type { Finding, Run } from '../shared/schema'
 import type { Entry } from './review'
 
 export { asset }
 
 type Selection = { run: Run; entries: Entry[]; index: number }
+
+const SEVERITY_COLORS: Record<Finding['severity'], { stroke: string; fill: string }> = {
+  blocker: { stroke: '#ff5c72', fill: 'rgba(255, 92, 114, 0.2)' },
+  issue: { stroke: '#ffc477', fill: 'rgba(255, 196, 119, 0.18)' },
+  polish: { stroke: '#5ce5c7', fill: 'rgba(92, 229, 199, 0.16)' },
+}
+
+export function findingsForScreenshot(findings: readonly Finding[], hash: string): Finding[] {
+  return findings.filter(f => !f.screenshot || f.screenshot === hash)
+}
+
+export function FindingOverlay({ findings, naturalSize }: {
+  findings: readonly Finding[]
+  naturalSize?: { width: number; height: number } | null
+}) {
+  const boxed = findings.filter((f): f is Finding & { box: NonNullable<Finding['box']> } => !!f.box)
+  if (!boxed.length) return null
+
+  const fallbackW = Math.max(1, ...boxed.map(f => f.box.unit === 'norm' ? 0 : f.box.x + f.box.width))
+  const fallbackH = Math.max(1, ...boxed.map(f => f.box.unit === 'norm' ? 0 : f.box.y + f.box.height))
+  const refW = naturalSize && naturalSize.width > 0 ? naturalSize.width : fallbackW
+  const refH = naturalSize && naturalSize.height > 0 ? naturalSize.height : fallbackH
+
+  return <svg className="finding-overlay finding-overlay-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Visual defect regions">
+    {boxed.map(finding => {
+      const { box, severity } = finding
+      const isNorm = box.unit === 'norm'
+      const x = isNorm ? box.x * 100 : (box.x / refW) * 100
+      const y = isNorm ? box.y * 100 : (box.y / refH) * 100
+      const width = isNorm ? box.width * 100 : (box.width / refW) * 100
+      const height = isNorm ? box.height * 100 : (box.height / refH) * 100
+      const colors = SEVERITY_COLORS[severity]
+      return <rect key={finding.id}
+        x={Math.max(0, Math.min(100, x))}
+        y={Math.max(0, Math.min(100, y))}
+        width={Math.max(0.5, Math.min(100, width))}
+        height={Math.max(0.5, Math.min(100, height))}
+        fill={colors.fill}
+        stroke={colors.stroke}
+        strokeWidth={0.6}
+        vectorEffect="non-scaling-stroke"
+        data-severity={severity}
+        data-finding-id={finding.id}>
+        <title>{`${severity}: ${finding.title}`}</title>
+      </rect>
+    })}
+  </svg>
+}
+
+export function FindingsPanel({ findings }: { findings: readonly Finding[] }) {
+  if (!findings.length) return null
+  return <section className="findings-panel" aria-label="Visual findings">
+    <div className="findings-head">
+      <strong>Visual findings</strong>
+      <span className="mono">{findings.length}</span>
+    </div>
+    <ul className="findings-list">
+      {findings.map(finding => <li key={`${finding.id}:${finding.title}`} className="finding-item" data-severity={finding.severity}>
+        <div className="finding-meta">
+          <span className={`finding-sev ${finding.severity}`}>{finding.severity}</span>
+          <span className="finding-tag">{finding.category}</span>
+          <span className="finding-tag source">{finding.source}</span>
+        </div>
+        <strong>{finding.title}</strong>
+        <p>{finding.detail}</p>
+      </li>)}
+    </ul>
+  </section>
+}
 
 export function captureItem(run: Run, entry: Entry, index: number, role: 'current' | 'approved'): ViewerItem | undefined {
   const hash = role === 'approved' ? entry.before : entry.after
@@ -50,17 +119,34 @@ export function journeyGallery({ run, entries, index }: Selection) {
   return { items, first, count }
 }
 
-function Shot({ items, index }: { items: ViewerItem[]; index: number }) {
+function Shot({ items, index, findings, viewport }: {
+  items: ViewerItem[]
+  index: number
+  findings?: readonly Finding[]
+  viewport?: { width: number; height: number }
+}) {
   const [missing, setMissing] = useState(false)
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | undefined>(viewport)
   const open = useViewer()
   const { hash, label, approvedLabel, role } = items[index]
+  const overlays = role === 'current' && findings?.length ? findingsForScreenshot(findings, hash) : []
+  // Prefer logical CSS viewport for px boxes so HiDPI PNGs do not halve coordinates.
+  const overlaySize = viewport ?? naturalSize
   return <figure className="shot">
     <figcaption>{label}{role === 'approved' && approvedLabel && ` · ${approvedLabel}`}
       {!missing && <button aria-label={`Expand ${label}`} onClick={() => open(items, index)}><Expand size={15}/></button>}
     </figcaption>
     {missing ? <p role="alert">Screenshot unavailable.</p> :
       <button className="frame" aria-label={`View ${label}`} onClick={() => open(items, index)}>
-        <img src={asset(hash)} alt={`${label} screenshot`} onError={() => setMissing(true)} />
+        <span className="frame-media">
+          <img src={asset(hash)} alt={`${label} screenshot`}
+            onLoad={event => {
+              const { naturalWidth, naturalHeight } = event.currentTarget
+              if (naturalWidth > 0 && naturalHeight > 0) setNaturalSize({ width: naturalWidth, height: naturalHeight })
+            }}
+            onError={() => setMissing(true)} />
+          <FindingOverlay findings={overlays} naturalSize={overlaySize}/>
+        </span>
       </button>}
   </figure>
 }
@@ -174,18 +260,23 @@ export function PhoneCapture({ run, entries, index, approved, onSwap }: Selectio
 }) {
   const [reference, setReference] = useState(false)
   const [missing, setMissing] = useState<string[]>([])
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | undefined>(entries[index].viewport ?? run.viewport)
   const open = useViewer()
   const entry = entries[index]
-  const { before, after, approvedLabel } = entry
-  if (!before && !after) return <p className="phone-missing">
-    {entry.referenceImage ? 'No verified current screenshot.' : 'No screenshot recorded for this step.'}
-  </p>
+  const { before, after, approvedLabel, findings } = entry
+  if (!before && !after) return <>
+    <p className="phone-missing">
+      {entry.referenceImage ? 'No verified current screenshot.' : 'No screenshot recorded for this step.'}
+    </p>
+    <FindingsPanel findings={findings}/>
+  </>
   const gallery = journeyGallery({ run, entries, index })
   const useReference = !!before && (!after || (approved ?? reference))
   const position = useReference ? gallery.first : gallery.first + gallery.count - 1
   const item = gallery.items[position]
   const swap = onSwap ?? setReference
   const source = useReference ? approvedLabel || 'Approved' : 'Current'
+  const overlays = !useReference && findings.length ? findingsForScreenshot(findings, item.hash) : []
   return <div className="phone-capture">
     {before && after ? <div className="phone-toggle" role="group" aria-label="Screenshot">
       <button aria-pressed={!useReference} onClick={() => swap(false)}>Current</button>
@@ -196,23 +287,35 @@ export function PhoneCapture({ run, entries, index, approved, onSwap }: Selectio
     {missing.includes(item.hash) ? <p className="phone-missing" role="alert">{source} screenshot unavailable.</p> :
       <button className="phone-frame" aria-label={`View ${source}`} aria-haspopup="dialog"
         onClick={() => open(gallery.items, position)}>
-        <img key={item.hash} src={asset(item.hash)} alt={`${source} screenshot`}
-          onError={() => setMissing(list => [...list, item.hash])}/>
+        <span className="frame-media">
+          <img key={item.hash} src={asset(item.hash)} alt={`${source} screenshot`}
+            onLoad={event => {
+              const { naturalWidth, naturalHeight } = event.currentTarget
+              if (naturalWidth > 0 && naturalHeight > 0) setNaturalSize({ width: naturalWidth, height: naturalHeight })
+            }}
+            onError={() => setMissing(list => [...list, item.hash])}/>
+          <FindingOverlay findings={overlays} naturalSize={entry.viewport ?? run.viewport ?? naturalSize}/>
+        </span>
         <Expand size={17} aria-hidden/>
       </button>}
     {before && after && !missing.length && <OpenDiff phone before={before} after={after} gallery={gallery}
       label={onSwap ? 'Highlight Diff' : 'Compare'}/>}
+    <FindingsPanel findings={findings}/>
   </div>
 }
 
 export default function Visual(selection: Selection) {
   const [diff, setDiff] = useState(false)
   const phone = usePhone()
-  const { before, after, referenceImage, approvedLabel } = selection.entries[selection.index]
+  const entry = selection.entries[selection.index]
+  const { before, after, referenceImage, approvedLabel, findings } = entry
   if (phone) return <PhoneCapture {...selection}/>
-  if (!after && !before) return <p className="empty">
-    {referenceImage ? 'No verified current screenshot.' : 'No screenshots recorded for this step.'}
-  </p>
+  if (!after && !before) return <div className="visual">
+    <p className="empty">
+      {referenceImage ? 'No verified current screenshot.' : 'No screenshots recorded for this step.'}
+    </p>
+    <FindingsPanel findings={findings}/>
+  </div>
   const gallery = journeyGallery(selection)
   const { items, first, count } = gallery
   return <div className="visual">
@@ -227,8 +330,10 @@ export default function Visual(selection: Selection) {
     {diff && before && after ? <Highlight key={before + after} before={before} after={after} gallery={gallery}/> :
       <div className="frames">
         {items.slice(first, first + count).map((item, offset) =>
-          <Shot key={item.label + item.hash} items={items} index={first + offset}/>)}
+          <Shot key={item.label + item.hash} items={items} index={first + offset}
+            findings={findings} viewport={entry.viewport ?? selection.run.viewport}/>)}
         {!after && <p className="empty">No current screenshot recorded.</p>}
       </div>}
+    <FindingsPanel findings={findings}/>
   </div>
 }

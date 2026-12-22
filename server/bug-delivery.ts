@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
+import { computeVerdict } from '../shared/analyze.ts';
 import type { Run } from '../shared/schema.ts';
 import { encode, runKey } from './history.ts';
 import type { Store } from './storage.ts';
@@ -12,7 +13,7 @@ async function deliver(run: Run) {
 export async function publishRun(store: Store, run: Run, ensure = deliver, deadlineMs = 5000) {
   const key = runKey(run.id);
   const bytes = encode(run);
-  const failed = run.status === 'failed';
+  const failed = run.status === 'failed' || (run.verdict ?? computeVerdict(run)) === 'failed';
   const marker = failed ? `bug-delivery/v1/${createHash('sha256').update(bytes).digest('hex')}` : '';
   // Record eligibility before publication: a lost PUT acknowledgement looks like a retry.
   // Restored and historical reports have no marker and require explicit team backfill.

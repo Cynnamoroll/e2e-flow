@@ -4,13 +4,14 @@ import { BadgeCheck } from 'lucide-react'
 type Props = {
   runId: string
   baselineId: string | null
+  approved?: boolean
   busy: boolean
   refresh: () => Promise<void>
 }
 
 export const approvalUnavailable = 'Baseline approval requires a recorded browser and viewport.'
 
-export default function Approval({ runId, baselineId, busy, refresh }: Props) {
+export default function Approval({ runId, baselineId, approved, busy, refresh }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -33,7 +34,7 @@ export default function Approval({ runId, baselineId, busy, refresh }: Props) {
       setSaving(false)
     }
   }
-  if (runId === baselineId) return <span className="badge good"><BadgeCheck size={16}/>Approved baseline</span>
+  if (approved ?? runId === baselineId) return <span className="badge good"><BadgeCheck size={16}/>Approved baseline</span>
   return <>
     <button type="button" className="action primary" disabled={busy || saving} onClick={() => dialog.current?.showModal()}>
       <BadgeCheck size={16}/>Approve as baseline

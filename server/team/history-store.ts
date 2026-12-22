@@ -82,10 +82,30 @@ export const revision = (db: DatabaseSync) => Number(db.prepare('SELECT revision
 const bump = (db: DatabaseSync) => db.prepare('UPDATE state SET revision = revision + 1').run();
 
 function summarize(run: Run) {
+  const seenTargets = new Set<string>();
+  const flowTargets = [];
+  for (const flow of run.flows) {
+    if (!flow.target) continue;
+    const key = JSON.stringify([
+      flow.target.platform,
+      flow.target.engine ?? null,
+      flow.target.device ?? null,
+      flow.target.os ?? null,
+      flow.target.app ?? null,
+    ]);
+    if (seenTargets.has(key)) continue;
+    seenTargets.add(key);
+    flowTargets.push(flow.target);
+  }
+  // If a mixed run has no web flows, never leak a legacy web browser onto its summary scope.
+  const hasWebFlow = run.flows.some(f => !f.target || f.target.platform.toLowerCase() === 'web');
+  const includeBrowser = run.browser !== undefined && (!flowTargets.length || hasWebFlow);
   return {
     id: run.id, startedAt: run.startedAt, durationMs: run.durationMs, status: run.status,
-    ...(run.browser === undefined ? {} : { browser: run.browser }),
+    ...(includeBrowser ? { browser: run.browser } : {}),
     ...(run.viewport === undefined ? {} : { viewport: run.viewport }),
+    ...(run.target === undefined ? {} : { target: run.target }),
+    ...(flowTargets.length ? { flowTargets } : {}),
     ...(run.branch === undefined ? {} : { branch: run.branch }),
     ...(run.commit === undefined ? {} : { commit: run.commit }),
     ...(run.job === undefined ? {} : { job: run.job }),
@@ -102,8 +122,12 @@ function toSummary(row: RunRow): RunSummary {
 }
 
 function scopeFromKey(key: string): RunScope {
-  const [browser = null, width = null, height = null] = JSON.parse(key);
-  return { browser, viewport: width === null && height === null ? null : { width, height } };
+  const [browser = null, width = null, height = null, target = null] = JSON.parse(key);
+  return {
+    browser,
+    viewport: width === null && height === null ? null : { width, height },
+    ...(target && typeof target === 'object' ? { target } : {}),
+  };
 }
 
 function toBaseline(row: Record<string, unknown>): BaselineRecord {

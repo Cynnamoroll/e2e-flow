@@ -2,14 +2,15 @@ import { ArrowLeft, ArrowUpRight, BadgeCheck, Bug, Check, ChevronLeft, ChevronRi
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Attempt, Run } from '../shared/schema'
 import type { Issue } from '../shared/board'
-import { hasComparisonScope } from '../shared/scope.ts'
+import { distinctFlowScopes, hasComparisonScope, isMixedTargetRun } from '../shared/scope.ts'
+import { runScope, scopeKey } from '../shared/team-history.ts'
 import Approval, { approvalUnavailable } from './Approval'
 import Issues, { issueLink } from './Issues'
 import { Brand, Motion } from './Observations'
-import Visual from './Visual'
+import Visual, { FindingsPanel } from './Visual'
 import { asset, useViewer, type ViewerItem } from './Viewer'
 import { bugDraft, failureSummary, failureTitle } from './failure'
-import { failureIndices, isDistinctChange, precedingCheckpoint, review, reviewRun, type Entry } from './review'
+import { failureIndices, isDistinctChange, isRunFullyApproved, precedingCheckpoint, resolveBaselineId, review, reviewRun, scopedBaselinesMap, type Entry } from './review'
 import { RunSelector } from './RunSelector'
 import { PhoneBack, usePhone } from './Phone'
 import { guest } from './source'
@@ -18,6 +19,7 @@ import { useWorkspace } from './Workspace'
 type Props = {
   runs: Run[]
   baselineId: string | null
+  baselinesByScope?: Record<string, string>
   route: string
   mapHref?: string
   busy: boolean
@@ -142,7 +144,7 @@ function Journey({ run, entries, index, params, indices, native }: Trace & { ind
       rows.push(<h3 key={`group-${i}`}>{item.flow}</h3>)
     }
     if (native.get(i)?.probe === false || item.capture || item.failure || !item.passed || item.stepIndex === undefined ||
-        isDistinctChange(item, i, entries) || (item.after && item.title !== 'flow-checkpoint')) {
+        item.findings.length > 0 || isDistinctChange(item, i, entries) || (item.after && item.title !== 'flow-checkpoint')) {
       flush()
       rows.push(step(i))
     } else routine.push(i)
@@ -287,6 +289,7 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
         view === 'Motion' ? <Motion pairs={entry.motion} compare={entry.compare}/> :
           <Brand pairs={entry.brand} compare={entry.compare}/>}
     </div>}
+    {plain && entry.findings.length > 0 && <div className="evidence"><FindingsPanel findings={entry.findings}/></div>}
     <div className="review-footer">
       <details className="runner-details" open={showLog} onToggle={event => setShowLog(event.currentTarget.open)}>
         <summary>Runner details</summary>
@@ -305,28 +308,41 @@ function StepDetail({ run, entries, index, params, report, failures, native }: T
   </div>
 }
 
-export default function Explorer({ runs, baselineId, route, mapHref, busy, refresh, report }: Props) {
+export default function Explorer({ runs, baselineId, baselinesByScope, route, mapHref, busy, refresh, report }: Props) {
   const team = useWorkspace()
   const phone = usePhone()
   const [listOrigin, setListOrigin] = useState<{ list: string; hash: string }>()
-  const baseline = runs.find(run => run.id === baselineId)
   const params = new URLSearchParams(route.split('?')[1])
+  const scopedBaselines = scopedBaselinesMap(runs, baselinesByScope)
   if (route.split('?')[0] === '#issues') {
     const selected = team ? runs.slice(0, 1) : runs
     const rows = selected.flatMap(run => {
-      const steps = review(run, baseline)
+      const runBaseline = runs.find(item => item.id === resolveBaselineId(run, baselineId, baselinesByScope))
+      const steps = review(run, runBaseline, scopedBaselines)
+      const failed = failureIndices(steps)
+      const failedSet = new Set(failed)
       const changedOnly = steps.flatMap((entry, index) =>
-        !entry.failure && isDistinctChange(entry, index, steps) ? [index] : [])
-      return [...failureIndices(steps), ...changedOnly].map(index => ({ run, entry: steps[index], index, steps }))
+        !failedSet.has(index) && !entry.failure && isDistinctChange(entry, index, steps) ? [index] : [])
+      const included = new Set([...failedSet, ...changedOnly])
+      const findingsOnly = steps.flatMap((entry, index) =>
+        !included.has(index) && entry.findings.length > 0 ? [index] : [])
+      return [...failed, ...changedOnly, ...findingsOnly].map(index => ({ run, entry: steps[index], index, steps }))
     })
-    rows.sort((a, b) => Number(!!b.entry.failure) - Number(!!a.entry.failure))
-    return <Issues rows={rows} runs={selected} baseline={baseline} params={params} detail={({ run, index, steps }, detailParams) =>
+    rows.sort((a, b) => {
+      const rank = (e: Entry) => e.failure ? 0 : e.changes.length ? 1 : 2
+      return rank(a.entry) - rank(b.entry)
+    })
+    const activeRun = (params.get('run') && selected.find(r => r.id === params.get('run'))) || selected[0]
+    const activeBaseline = activeRun ? runs.find(item => item.id === resolveBaselineId(activeRun, baselineId, baselinesByScope)) : undefined
+    return <Issues rows={rows} runs={selected} allRuns={runs} baseline={activeBaseline} params={params} detail={({ run, index, steps }, detailParams) =>
       <StepDetail run={run} entries={steps} index={index} params={detailParams} report={report}/>}/>
   }
   const run = params.has('run') ? runs.find(r => r.id === params.get('run')) : runs[0]
   if (!run) return <p className="empty">Run not found. <a href="#runs">See latest run</a></p>
+  const activeBaselineId = resolveBaselineId(run, baselineId, baselinesByScope)
+  const baseline = runs.find(item => item.id === activeBaselineId)
   const map = mapHref ?? `#map?run=${encodeURIComponent(run.id)}`
-  const { entries, missing } = reviewRun(run, baseline)
+  const { entries, missing } = reviewRun(run, baseline, scopedBaselines)
   const flow = params.get('flow')
   const flowId = params.get('flowId')
   const indices = entries.flatMap((entry, i) => {
@@ -349,20 +365,31 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
       <time dateTime={run.startedAt}>{new Date(run.startedAt).toISOString().slice(0, 19).replace('T', ' ')} UTC</time>
       <span>{run.id}</span>
     </p>
-    {baseline && missing.length > 0 && <details key={`${run.id}:${baseline.id}`} className="meta">
+    {missing.length > 0 && <details key={`${run.id}:${activeBaselineId ?? 'scoped'}`} className="meta">
       <summary>Missing evidence: {missing.length} baseline checkpoint{missing.length === 1 ? '' : 's'}</summary>
-      {missing.map(item => <a className="reference" key={item.index} href={link(baseline.id, item.index)}>
+      {missing.map(item => <a className="reference" key={`${item.baselineId}:${item.index}`} href={link(item.baselineId, item.index)}>
         {item.flow} / {item.title}<ArrowUpRight size={14}/>
       </a>)}
     </details>}
   </>
+  const fullyApproved = isRunFullyApproved(run, baselineId, baselinesByScope)
+  const stepBaselineId = (entry && entry.baselineId && entry.baselineId !== run.id ? entry.baselineId : null) ??
+    (!fullyApproved && !isMixedTargetRun(run) && activeBaselineId && activeBaselineId !== run.id ? activeBaselineId : null)
+  const replacedBaselineId = fullyApproved ? run.id : (
+    stepBaselineId ??
+    (baselinesByScope && isMixedTargetRun(run)
+      ? distinctFlowScopes(run)
+          .map(scope => baselinesByScope[scopeKey(runScope(scope))])
+          .find(id => id && id !== run.id) ?? null
+      : activeBaselineId && activeBaselineId !== run.id ? activeBaselineId : null)
+  )
   const actions = <div className="row">
     <a className="action" href={fromMap ? origin : map}><ArrowLeft size={15}/>Back to map</a>
-    {!team && baselineId && baselineId !== run.id && <a className="reference" href={link(baselineId)}>
-      <BadgeCheck size={15}/>Baseline: {baselineId}
+    {!team && stepBaselineId && <a className="reference" href={link(stepBaselineId)}>
+      <BadgeCheck size={15}/>Baseline: {stepBaselineId}
     </a>}
-    {guest ? baselineId === run.id && <span className="badge good"><BadgeCheck size={16}/>Approved baseline</span> : !team &&
-      (hasComparisonScope(run) ? <Approval key={run.id} {...{ runId: run.id, baselineId, busy, refresh }}/> :
+    {guest ? fullyApproved && <span className="badge good"><BadgeCheck size={16}/>Approved baseline</span> : !team &&
+      (hasComparisonScope(run) ? <Approval key={run.id} {...{ runId: run.id, baselineId: replacedBaselineId, approved: fullyApproved, busy, refresh }}/> :
         <><button className="action" disabled>Approve as baseline</button><span className="muted">{approvalUnavailable}</span></>)}
   </div>
   return <>
@@ -388,7 +415,7 @@ export default function Explorer({ runs, baselineId, route, mapHref, busy, refre
       if ((event.target as Element).closest('a.step')) setListOrigin({ list, hash: location.hash })
     } : undefined}>
       {(!phone || !detail) && <Journey key={run.id} {...{ run, entries, index, params, indices, native }}/>}
-      {(!phone || detail || !indices.length) && (entry ? <section className="panel detail" tabIndex={-1} key={`${run.id}:${index}:${baselineId}`}>
+      {(!phone || detail || !indices.length) && (entry ? <section className="panel detail" tabIndex={-1} key={`${run.id}:${index}:${entry.baselineId ?? activeBaselineId}`}>
         <StepDetail {...{ run, entries, index, params, report, failures }} native={native.get(index)}/>
         <AttemptGallery run={run} entry={entry}/>
       </section> : <div className="panel empty">{entries.length ? 'Step not found. Select a step.' : 'No steps recorded.'}</div>)}
