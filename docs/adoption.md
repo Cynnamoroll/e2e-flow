@@ -39,6 +39,8 @@ To capture extra images without editing tests, import `observeWeb` alongside `fl
 
 These observations follow supported actions such as opens and clicks. They belong to a standalone attempt, not an exact step or a guaranteed settled screen. Disable the wrapper to stop local capture. Use an optional [checkpoint](../extension/README.md#capture-a-checkpoint) for a precise screen link, brand, or motion.
 
+For mobile (`@e2e-dev/mobile`), desktop (`@e2e-dev/desktop`), Electron (`@e2e-dev/electron`), or custom engines, wrap the engine with `observeEngine(engine, { enabled: true })` and use the same `checkpoint({ app, browser?, screen? }, ...)` helper. Deterministic overlap, viewport-clipping, broken-UI, and optional `brandProfile` checks run locally on every capture. To add opt-in pixel inspection with a Vision AI model, pass `vision: { enabled: true }` to `flowReporter(...)` and configure `E2E_FLOW_VISION_PROVIDER`, `E2E_FLOW_VISION_API_KEY`, `E2E_FLOW_VISION_MODEL`, and `E2E_FLOW_VISION_BASE_URL`.
+
 To share with a private project, [register a signing key and configure delivery](../extension/PACKAGE.md#send-results-to-a-private-team-workspace). Supply the actual project, browser, and viewport for one target at a time. **Specifying `project` enables sync unless you set `sync: false`.** Preserve the original test exit code and retain the entire bundle for `e2e-flow retry RUN_ID` after interrupted delivery.
 
 Keep `.e2e/`, `.e2e-flow/`, and keys private and untracked. Screenshot assertion masks don't apply to other captures. Secure-field masking doesn't hide ordinary text, reflected input, or sensitive labels. Use trusted synthetic data.

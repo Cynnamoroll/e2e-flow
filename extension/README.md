@@ -65,6 +65,25 @@ For existing standalone web tests, [enable both the adapter and reporter](observ
 
 Observations belong to the exact run and attempt, not individual steps or named screens. The reporter omits them for shared serial sessions. A notice about an unavailable image is not a test failure. Use explicit checkpoints for named screens, motion, and brand data.
 
+## Multi-platform capture and visual defect detection
+
+`e2e-flow` supports `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/desktop`, `@e2e-dev/electron`, and custom `e2e` engines:
+
+- Wrap any engine with `observeEngine(engine, { enabled: true })` to capture action screenshots and run deterministic layout analysis whenever the engine exposes `observe()`. On web engines, pass `allowedOrigins` to keep origin guards active.
+- Call `checkpoint({ app, browser, screen }, name, options)` on any platform. On web or Electron renderers, it collects brand tokens, CSS motion, broken images, text overflow, and DOM overlap checks. On native mobile or desktop without `browser`, it captures `app.screenshot('flow-checkpoint')` and analyzes `options.layout` or `screen.observe?.()`.
+- Pass optional `target` and `brandProfile` to `flowReporter(...)` to record platform metadata and detect off-brand colors, fonts, and logos deterministically.
+
+Visual defect detection runs in two layers:
+
+1. **Always-on deterministic analysis:** Checks semantic/DOM layout trees for overlapping elements, viewport clipping, zero-size interactive controls, broken images, text overflow, and `brandProfile` drift, then computes a finding-aware run `verdict` (`ready`, `ready-with-polish`, `ready-with-issues`, `failed`, or `inconclusive`).
+2. **Opt-in Vision AI (disabled by default):** Enable post-capture pixel inspection by passing `vision: { enabled: true }` to `flowReporter(...)`. Configure any supported provider via options or environment variables:
+   - `E2E_FLOW_VISION_PROVIDER`: `openai-compatible` (default), `anthropic`, or `gemini`
+   - `E2E_FLOW_VISION_API_KEY`: provider API key
+   - `E2E_FLOW_VISION_MODEL`: model identifier
+   - `E2E_FLOW_VISION_BASE_URL`: optional custom endpoint URL
+
+When disabled, no external Vision API requests are made. Vision findings are strictly schema-validated and errors degrade gracefully without losing test results.
+
 ## Capture a checkpoint
 
 In a test under `tests/`, wait for the effect before taking the checkpoint. Capturing immediately after a click can miss the animation start. This example waits for running, finite animations. If the effect starts after an asynchronous update, wait for that UI state first.

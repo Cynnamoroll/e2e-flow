@@ -2,19 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Run } from '../shared/schema'
 import { guest } from '../src/source'
 
-export type History = { runs: Run[]; baselineId: string | null }
+export type History = { runs: Run[]; baselineId: string | null; baselinesByScope?: Record<string, string> }
 type State = { latest: History | null; held?: History }
 
 // Published runs are immutable. A repeat read shouldn't disturb an open inspection.
 function sameHistory(previous: History | null, next: History) {
-  return previous?.baselineId === next.baselineId && previous.runs.length === next.runs.length &&
+  return previous?.baselineId === next.baselineId &&
+    JSON.stringify(previous?.baselinesByScope ?? null) === JSON.stringify(next.baselinesByScope ?? null) &&
+    previous.runs.length === next.runs.length &&
     previous.runs.every((run, index) => run.id === next.runs[index].id)
 }
 
 export function receiveHistory(state: State, next: History, inspecting: boolean, dialogOpen: boolean): State {
   const current = state.held ?? state.latest
   // Don't change the comparison or approval target under an open modal.
-  if (dialogOpen && state.latest) next = { ...next, baselineId: state.latest.baselineId }
+  if (dialogOpen && state.latest) next = { ...next, baselineId: state.latest.baselineId, baselinesByScope: state.latest.baselinesByScope }
   if (sameHistory(state.latest, next)) return state
   // A local selection (zoom, filters, viewer) has no run ID in the URL to pin it.
   const id = current?.runs[0]?.id

@@ -76,9 +76,37 @@ svg { flex-shrink: 0 }
 .shot figcaption { background: var(--raised) }
 .shot figcaption { padding: 9px 13px; min-height: 46px; border-bottom: 1px solid var(--line); font-weight: 550 }
 .shot figcaption button { margin-left: auto; display: flex; min-height: auto; padding: 5px }
-.frame, .frame img, .shot canvas { width: 100%; display: block }
-.frame { cursor: zoom-in }
-.frame img, .shot canvas { max-height: 60vh; object-fit: contain }
+.frame, .shot canvas { width: 100%; display: block }
+.frame { cursor: zoom-in; display: flex; justify-content: center; align-items: center }
+.frame img, .shot canvas { max-height: 60vh }
+.shot canvas { object-fit: contain }
+.frame-media { position: relative; display: inline-block; width: fit-content; max-width: 100%; line-height: 0; margin-inline: auto }
+.frame-media img { display: block; width: auto; height: auto; max-width: 100%; max-height: 60vh }
+.finding-overlay, .finding-overlay-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.findings-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 10px }
+.findings-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px }
+.findings-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px }
+.finding-item { background: var(--raised); border: 1px solid var(--line); border-left: 3px solid var(--outline); border-radius: 8px; padding: 10px 12px; display: grid; gap: 5px }
+.finding-item[data-severity="blocker"] { border-left-color: #ff5c72 }
+.finding-item[data-severity="issue"] { border-left-color: var(--warning) }
+.finding-item[data-severity="polish"] { border-left-color: var(--accent) }
+.finding-item strong { font-size: 13px; color: var(--ink) }
+.finding-item p { font-size: 12px; color: var(--muted); line-height: 1.45 }
+.finding-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11px; font-family: var(--mono) }
+.finding-sev { padding: 2px 7px; border-radius: 999px; font-weight: 650; text-transform: uppercase; letter-spacing: .4px }
+.finding-sev.blocker { background: #3d1c24; color: #ff8091 }
+.finding-sev.issue { background: #3a2d1b; color: var(--warning) }
+.finding-sev.polish { background: #143932; color: var(--accent) }
+.finding-tag { padding: 2px 6px; border-radius: 5px; background: var(--bg); color: var(--muted); border: 1px solid var(--line) }
+.finding-tag.source { color: var(--ink) }
+.run-selector { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 100% }
+.platform-filter { font-size: 13px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--outline); background: var(--raised) }
+.platform-badge { background: var(--raised); color: var(--ink); border: 1px solid var(--line) }
+.verdict-badge[data-verdict="ready"] { color: var(--accent); background: var(--soft) }
+.verdict-badge[data-verdict="ready-with-polish"] { color: #7be3ff; background: #16303d }
+.verdict-badge[data-verdict="ready-with-issues"] { color: var(--warning); background: #3a2d1b }
+.verdict-badge[data-verdict="failed"] { color: var(--danger); background: #3d222a }
+.verdict-badge[data-verdict="inconclusive"] { color: var(--muted); background: var(--raised) }
 dialog::backdrop { background: #030608cc }
 .legend { width: 10px; height: 10px; background: #f31464; border-radius: 3px }
 .switch { border-radius: 8px; background: var(--bg); padding: 3px; gap: 0 }

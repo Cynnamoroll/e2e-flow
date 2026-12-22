@@ -197,12 +197,15 @@ test('reported attempts preserve serial members, retries, order and missing evid
     results: [
       { ...result, attempts: [{ ...attempt, status: 'failed', error: { message: 'no receipt' } }, attempt] },
       { ...result, id: 'receipt', serialGroupId: 'group', testId: 'a', status: 'passed', attempts: [] },
-      { ...result, selected: false }, { ...result, platform: 'ios' },
+      { ...result, selected: false }, { ...result, id: 'ios-pay', platform: 'ios', attempts: [attempt] },
     ],
   } } as unknown as Report
   const { dir, run } = await record(report, '.', { project: 'test' })
   t.after(() => rm(dir, { recursive: true }))
-  assert.deepEqual(run.flows.map(flow => flow.id), ['pay', 'receipt'])
+  assert.deepEqual(run.flows.map(flow => flow.id), ['pay', 'receipt', 'ios-pay'])
+  assert.equal(run.flows[0].target?.platform, 'web')
+  assert.equal(run.flows[2].target?.platform, 'ios')
+  assert.equal(run.target, undefined)
   assert.deepEqual(run.flows[0].attempts.map(a => a.status), ['failed', 'passed'])
   assert.equal(run.flows[0].attempts[0].error, 'no receipt')
   assert.equal(run.flows[1].attempts[0].steps[0].checkpoints[0].error, 'Probe data unavailable')

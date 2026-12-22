@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { runSchema, type Run } from '../shared/schema'
 import { bugDraft, failureSummary, failureTitle } from './failure'
-import { review, reviewRun } from './review'
+import { buildGraph } from './graph'
+import { matchesTargetFilter, resolveBaselineId, review, reviewRun, runFindings, runPlatformLabel, runVerdict, scopedBaselinesMap, targetFilterOptions } from './review'
 
 const step = {
   name: 'Confirm', status: 'passed', durationMs: 420,
@@ -204,4 +205,316 @@ test('manual Board drafts preserve exact evidence links without raw assertion or
     description: 'Run candidate, step 4. Attempt 1.',
     url: '/#runs?run=candidate&step=3&view=Motion',
   })
+})
+
+test('runPlatformLabel, runVerdict, and runFindings summarize multi-platform metadata and deduplicated findings', () => {
+  assert.equal(runPlatformLabel({ target: { platform: 'ios', device: 'iPhone 16' } }), 'iOS · iPhone 16')
+  assert.equal(runPlatformLabel({ target: { platform: 'android', device: 'Pixel 9' } }), 'Android · Pixel 9')
+  assert.equal(runPlatformLabel({ target: { platform: 'macos' } }), 'macOS')
+  assert.equal(runPlatformLabel({ target: { platform: 'electron' } }), 'Electron')
+  assert.equal(runPlatformLabel({ browser: 'chromium' }), 'Web · chromium')
+  assert.equal(runPlatformLabel({}), 'Web')
+
+  const finding = {
+    id: 'f-1',
+    source: 'deterministic' as const,
+    category: 'overlap' as const,
+    severity: 'issue' as const,
+    title: 'Overlapping labels',
+    detail: 'Subtotal overlaps price',
+    screenshot: 'a'.repeat(64),
+  }
+  const current = run('multi')
+  current.target = { platform: 'ios', device: 'iPhone 16' }
+  current.flows[0].attempts[0].steps[0].findings = [finding]
+  current.flows[0].attempts[0].steps[0].checkpoints[0].findings = [finding]
+
+  const all = runFindings(current)
+  assert.equal(all.length, 1)
+  assert.deepEqual(runVerdict(current), { verdict: 'ready-with-issues', label: 'Ready with issues' })
+
+  const entries = review(current)
+  assert.equal(entries[0].findings.length, 1)
+  assert.equal(entries[0].findings[0].title, 'Overlapping labels')
+})
+
+test('passing attempt observations with blocker findings bind entry.after to their screenshot and support multi-device target filters', () => {
+  const tapShot = 'c'.repeat(64)
+  const iosRun = runSchema.parse({
+    version: 1,
+    id: 'ios-obs',
+    project: 'Shop',
+    startedAt: '2026-12-13T00:00:00Z',
+    status: 'passed',
+    durationMs: 100,
+    viewport: { width: 400, height: 800 },
+    target: { platform: 'ios', device: 'iPhone 16', os: 'iOS 18.2' },
+    flows: [{
+      id: 'checkout',
+      name: 'Checkout',
+      status: 'passed',
+      attempts: [{
+        status: 'passed',
+        durationMs: 100,
+        observations: [{ action: 'Tap', screenshot: tapShot }],
+        findings: [{
+          id: 'obs-blocker',
+          source: 'deterministic',
+          category: 'overlap',
+          severity: 'blocker',
+          title: 'Overlapping button #1 and button #2',
+          detail: 'button #1 overlaps button #2',
+          box: { x: 40, y: 200, width: 100, height: 80, unit: 'px' },
+          screenshot: tapShot,
+        }],
+        steps: [{ name: 'Tap Pay', status: 'passed', durationMs: 50, checkpoints: [] }],
+      }],
+    }],
+  })
+
+  const entries = review(iosRun)
+  const findingEntry = entries.find(e => e.findings.length > 0)
+  assert.ok(findingEntry)
+  assert.equal(findingEntry.after, tapShot)
+  assert.deepEqual(findingEntry.viewport, { width: 400, height: 800 })
+
+  // Two devices on the same platform produce distinct target filter options + platform-level option.
+  const ipad = { target: { platform: 'ios', device: 'iPad Pro' } }
+  const iphone = { target: { platform: 'ios', device: 'iPhone 16' } }
+  const options = targetFilterOptions([iphone, ipad])
+  assert.deepEqual(options, [
+    { value: 'platform:ios', label: 'All iOS' },
+    { value: 'target:ios:iPhone 16', label: 'iOS · iPhone 16' },
+    { value: 'target:ios:iPad Pro', label: 'iOS · iPad Pro' },
+  ])
+  assert.equal(matchesTargetFilter(iphone, 'platform:ios'), true)
+  assert.equal(matchesTargetFilter(ipad, 'platform:ios'), true)
+  assert.equal(matchesTargetFilter(iphone, 'target:ios:iPhone 16'), true)
+  assert.equal(matchesTargetFilter(ipad, 'target:ios:iPhone 16'), false)
+})
+
+test('mixed-target runs report accurate platform labels, expose per-flow filter options, and propagate observation viewports', () => {
+  const tapShot = 'd'.repeat(64)
+  const mixed = runSchema.parse({
+    version: 1,
+    id: 'mixed-run',
+    project: 'Shop',
+    startedAt: '2026-12-13T00:00:00Z',
+    status: 'passed',
+    durationMs: 100,
+    flows: [
+      {
+        id: 'f-ios',
+        name: 'Checkout iOS',
+        target: { platform: 'ios', device: 'iPhone 16' },
+        status: 'passed',
+        attempts: [{
+          status: 'passed',
+          durationMs: 50,
+          observations: [{ action: 'Tap', screenshot: tapShot, viewport: { width: 400, height: 800 } }],
+          findings: [{
+            id: 'obs-1', source: 'deterministic', category: 'overlap', severity: 'blocker',
+            title: 'Overlapping button #1 and button #2', detail: 'Overlap',
+            box: { x: 40, y: 200, width: 100, height: 80, unit: 'px' }, screenshot: tapShot,
+          }],
+          steps: [],
+        }],
+      },
+      {
+        id: 'f-and',
+        name: 'Checkout Android',
+        target: { platform: 'android', device: 'Pixel 9' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [] }],
+      },
+    ],
+  })
+
+  assert.equal(runPlatformLabel(mixed), 'iOS, Android')
+  assert.deepEqual(targetFilterOptions([mixed]), [
+    { value: 'target:ios:iPhone 16', label: 'iOS · iPhone 16' },
+    { value: 'target:android:Pixel 9', label: 'Android · Pixel 9' },
+  ])
+  assert.equal(matchesTargetFilter(mixed, 'target:android:Pixel 9'), true)
+  assert.equal(matchesTargetFilter(mixed, 'target:ios:iPhone 16'), true)
+
+  const obsEntry = review(mixed).find(e => e.after === tapShot)
+  assert.ok(obsEntry)
+  assert.deepEqual(obsEntry.viewport, { width: 400, height: 800 })
+
+  const iosRef = { browser: undefined, viewport: { width: 390, height: 844 }, target: { platform: 'ios', device: 'iPhone 16' } }
+  const andRef = { browser: undefined, viewport: { width: 412, height: 915 }, target: { platform: 'android', device: 'Pixel 9' } }
+  const map = {
+    '[null,390,844,{"platform":"ios","device":"iPhone 16"}]': 'ios-base',
+    '[null,412,915,{"platform":"android","device":"Pixel 9"}]': 'and-base',
+  }
+  assert.equal(resolveBaselineId(iosRef, 'and-base', map), 'ios-base')
+  assert.equal(resolveBaselineId(andRef, 'and-base', map), 'and-base')
+})
+
+test('per-flow scope checks reject iPhone-vs-iPad comparisons on the same flow ID and buildGraph filters mixed runs by target', () => {
+  const shot1 = '1'.repeat(64)
+  const shot2 = '2'.repeat(64)
+  const iphoneBaseline = runSchema.parse({
+    version: 1,
+    id: 'iphone-base',
+    project: 'Shop',
+    startedAt: '2026-12-13T00:00:00Z',
+    status: 'passed',
+    durationMs: 100,
+    viewport: { width: 400, height: 800 },
+    flows: [{
+      id: 'checkout',
+      name: 'Checkout',
+      target: { platform: 'ios', device: 'iPhone 16' },
+      status: 'passed',
+      attempts: [{ status: 'passed', durationMs: 100, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: shot1 }] }] }],
+    }],
+  })
+  const ipadCandidate = runSchema.parse({
+    ...iphoneBaseline,
+    id: 'ipad-cand',
+    flows: [{
+      ...iphoneBaseline.flows[0],
+      target: { platform: 'ios', device: 'iPad Pro' },
+      attempts: [{ status: 'passed', durationMs: 100, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: shot2 }] }] }],
+    }],
+  })
+
+  const [entry] = review(ipadCandidate, iphoneBaseline)
+  assert.equal(entry.compare, false)
+  assert.equal(entry.before, undefined)
+  assert.deepEqual(entry.changes, [])
+  assert.match(entry.note, /Target mismatch/)
+
+  // Mixed iOS + Android run: buildGraph counts itself (runCount=1) and filters visits when targetFilter is active.
+  const mixed = runSchema.parse({
+    version: 1,
+    id: 'mixed-map',
+    project: 'Shop',
+    startedAt: '2026-12-13T00:00:00Z',
+    status: 'passed',
+    durationMs: 100,
+    flows: [
+      {
+        id: 'ios-checkout',
+        name: 'Checkout iOS',
+        target: { platform: 'ios', device: 'iPhone 16' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: shot1 }] }] }],
+      },
+      {
+        id: 'and-checkout',
+        name: 'Checkout Android',
+        target: { platform: 'android', device: 'Pixel 9' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: shot2 }] }] }],
+      },
+    ],
+  })
+
+  const unfiltered = buildGraph(mixed, [mixed], null)
+  assert.equal(unfiltered.runCount, 1)
+  assert.equal(unfiltered.nodes.find(n => n.id === 'pay')?.visits.length, 2)
+
+  const iosOnly = buildGraph(mixed, [mixed], null, 'target:ios:iPhone 16')
+  assert.equal(iosOnly.runCount, 1)
+  const payVisits = iosOnly.nodes.find(n => n.id === 'pay')?.visits ?? []
+  assert.equal(payVisits.length, 1)
+  assert.equal(payVisits[0].flowId, 'ios-checkout')
+})
+
+test('per-flow scoped baselines resolve iPhone and updated Pixel approvals independently without false Visual diffs', () => {
+  const iphoneShot = 'a'.repeat(64)
+  const pixelOldShot = 'b'.repeat(64)
+  const pixelNewShot = 'c'.repeat(64)
+
+  const mixedApproved = runSchema.parse({
+    version: 1,
+    id: 'mixed-approved',
+    project: 'Shop',
+    startedAt: '2026-12-13T00:00:00Z',
+    status: 'passed',
+    durationMs: 100,
+    flows: [
+      {
+        id: 'ios-checkout',
+        name: 'Checkout iOS',
+        target: { platform: 'ios', device: 'iPhone 16' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: iphoneShot }] }] }],
+      },
+      {
+        id: 'and-checkout',
+        name: 'Checkout Android',
+        target: { platform: 'android', device: 'Pixel 9' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: pixelOldShot }] }] }],
+      },
+    ],
+  })
+
+  const pixelApproved = runSchema.parse({
+    version: 1,
+    id: 'pixel-approved',
+    project: 'Shop',
+    startedAt: '2026-12-13T01:00:00Z',
+    status: 'passed',
+    durationMs: 50,
+    target: { platform: 'android', device: 'Pixel 9' },
+    flows: [
+      {
+        id: 'and-checkout',
+        name: 'Checkout Android',
+        target: { platform: 'android', device: 'Pixel 9' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: pixelNewShot }] }] }],
+      },
+    ],
+  })
+
+  const mixedNext = runSchema.parse({
+    version: 1,
+    id: 'mixed-next',
+    project: 'Shop',
+    startedAt: '2026-12-13T02:00:00Z',
+    status: 'passed',
+    durationMs: 100,
+    flows: [
+      {
+        id: 'ios-checkout',
+        name: 'Checkout iOS',
+        target: { platform: 'ios', device: 'iPhone 16' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: iphoneShot }] }] }],
+      },
+      {
+        id: 'and-checkout',
+        name: 'Checkout Android',
+        target: { platform: 'android', device: 'Pixel 9' },
+        status: 'passed',
+        attempts: [{ status: 'passed', durationMs: 50, steps: [{ name: 'Pay', status: 'passed', durationMs: 50, checkpoints: [{ name: 'Pay', screenId: 'pay', screenshot: pixelNewShot }] }] }],
+      },
+    ],
+  })
+
+  const runs = [mixedNext, pixelApproved, mixedApproved]
+  const baselinesByScope = {
+    '[null,null,null,{"platform":"ios","device":"iPhone 16"}]': 'mixed-approved',
+    '[null,null,null,{"platform":"android","device":"Pixel 9"}]': 'pixel-approved',
+  }
+
+  const entries = review(mixedNext, mixedApproved, scopedBaselinesMap(runs, baselinesByScope))
+  assert.equal(entries.length, 2)
+  assert.equal(entries[0].compare, true)
+  assert.equal(entries[0].baselineId, 'mixed-approved')
+  assert.deepEqual(entries[0].changes, [])
+  assert.equal(entries[1].compare, true)
+  assert.equal(entries[1].baselineId, 'pixel-approved')
+  assert.deepEqual(entries[1].changes, [])
+
+  // Unfiltered Map also uses per-flow scoped baselines and reports zero Visual changes.
+  const graph = buildGraph(mixedNext, runs, 'mixed-approved', '', baselinesByScope)
+  assert.deepEqual(graph.entries.map(e => e.changes), [[], []])
+  assert.deepEqual(graph.entries.map(e => e.baselineId), ['mixed-approved', 'pixel-approved'])
 })

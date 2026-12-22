@@ -6,11 +6,12 @@ import { get, list, put } from '@vercel/blob';
 export interface Store {
   read(key: string): Promise<Buffer | null>;
   create(key: string, bytes: Buffer): Promise<boolean>;
-  setBaseline(bytes: Buffer): Promise<void>;
+  setBaseline(bytes: Buffer, key?: string): Promise<void>;
   runKeys(): Promise<string[]>;
 }
 
 export const baselineKey = 'baseline.json';
+export const scopedBaselineKey = (scopeHash: string) => `baselines/${scopeHash}.json`;
 
 export function filesystem(root: string): Store {
   async function save(key: string, bytes: Buffer, replace: boolean) {
@@ -43,8 +44,8 @@ export function filesystem(root: string): Store {
       }
     },
     create: (key, bytes) => save(key, bytes, false),
-    async setBaseline(bytes) {
-      await save(baselineKey, bytes, true);
+    async setBaseline(bytes, key = baselineKey) {
+      await save(key, bytes, true);
     },
     async runKeys() {
       try {
@@ -64,7 +65,7 @@ const privateOptions = { access: 'private', addRandomSuffix: false } as const;
 export function privateBlob(sdk = { get, list, put }): Store {
   return {
     async read(key) {
-      const useCache = key !== baselineKey;
+      const useCache = key !== baselineKey && !key.startsWith('baselines/');
       let result = await sdk.get(key, { access: 'private', useCache });
       // A cached miss from before the PUT can outlive the upload receipt.
       if (!result && useCache) result = await sdk.get(key, { access: 'private', useCache: false });
@@ -82,8 +83,8 @@ export function privateBlob(sdk = { get, list, put }): Store {
         throw error;
       }
     },
-    async setBaseline(bytes) {
-      await sdk.put(baselineKey, bytes, { ...privateOptions, allowOverwrite: true });
+    async setBaseline(bytes, key = baselineKey) {
+      await sdk.put(key, bytes, { ...privateOptions, allowOverwrite: true });
     },
     async runKeys() {
       const keys: string[] = [];

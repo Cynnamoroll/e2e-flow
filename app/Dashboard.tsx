@@ -8,7 +8,7 @@ import LocalBoard from '../src/Board'
 import Explorer from '../src/Explorer'
 import MapView from '../src/Map'
 import { PhoneBack, usePhone, usePhonePositions } from '../src/Phone'
-import { isDistinctChange, review } from '../src/review'
+import { isDistinctChange, resolveBaselineId, review, scopedBaselinesMap } from '../src/review'
 import { guest } from '../src/source'
 import { useWorkspace, type TeamHistory } from '../src/Workspace'
 import { historyView, useRunHistory, type History } from './useRunHistory'
@@ -37,7 +37,11 @@ function workspace(route: string, data: History | null, places: Places, phone: b
   const run = params.has('run') ? data?.runs.find(item => item.id === params.get('run')) : data?.runs[0]
   let step = stepOf(params)
   const entries = run && (step !== null || params.has('node'))
-    ? review(run, data?.runs.find(item => item.id === data.baselineId)) : []
+    ? review(
+      run,
+      data?.runs.find(item => item.id === resolveBaselineId(run, data.baselineId, data.baselinesByScope)),
+      data ? scopedBaselinesMap(data.runs, data.baselinesByScope) : undefined,
+    ) : []
   if (run && step === null && params.has('node')) {
     const visits = entries.flatMap((entry, index) => {
       const flow = run.flows[entry.flowIndex]
@@ -81,7 +85,7 @@ function workspace(route: string, data: History | null, places: Places, phone: b
         next.set('node', screen)
         next.set('visit', step)
         if (entry.failure) next.set('review', '1')
-      } else if (target === 'Runs' || entry.failure || (target === 'Issues' && isDistinctChange(entry, Number(step), entries))) {
+      } else if (target === 'Runs' || entry.failure || (target === 'Issues' && (isDistinctChange(entry, Number(step), entries) || entry.findings.length > 0))) {
         next.set('step', step)
       }
       if (params.has('view') && (next.has('step') || next.has('visit'))) next.set('view', params.get('view')!)

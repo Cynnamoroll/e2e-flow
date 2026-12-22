@@ -89,7 +89,12 @@ test('review explains missing, partial, incompatible and non-web inputs', async 
   doc.run.runner.version = '0.26.1'
   doc.run.results[0].platform = 'mobile'
   await writeFile(file, JSON.stringify(doc))
-  await assert.rejects(open(), /No selected web tests/)
+  const mobileRun = await stageReview(file, false, join(base, 'store-mobile'))
+  assert.equal(mobileRun.flows.length, 1)
+  assert.equal(mobileRun.flows[0].target?.platform, 'mobile')
+  doc.run.results[0].selected = false
+  await writeFile(file, JSON.stringify(doc))
+  await assert.rejects(open(), /No selected tests/)
 })
 
 test('both local shorthand forms ignore upload settings and print a copyable command for the exact saved bundle', async t => {

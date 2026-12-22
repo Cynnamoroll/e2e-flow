@@ -1,9 +1,9 @@
-import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleDashed, CircleX, FileText, Image, Search, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, CircleX, FileText, Image, Search, SlidersHorizontal } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Run } from '../shared/schema'
 import { failureSummary, failureTitle } from './failure'
 import { PhoneBack, usePhone } from './Phone'
-import { runLabel, type Entry } from './review'
+import { matchesTargetFilter, runLabel, runPlatformLabel, runVerdict, targetFilterOptions, type Entry } from './review'
 import { asset, useViewer, type ViewerItem } from './Viewer'
 import { captureItem } from './Visual'
 import { useWorkspace } from './Workspace'
@@ -12,18 +12,19 @@ type Row = { run: Run; entry: Entry; steps: Entry[]; index: number }
 type Props = {
   rows: Row[]
   runs: Run[]
+  allRuns?: Run[]
   baseline?: Run
   params: URLSearchParams
   detail: (row: Row, params: URLSearchParams) => ReactNode
 }
 
-const kinds = ['Failed', 'Changed', 'Visual', 'Motion', 'Brand']
+const kinds = ['Failed', 'Changed', 'Findings', 'Visual', 'Motion', 'Brand']
 const evidence = (name: string) => name === 'Visual' || name === 'Motion' || name === 'Brand'
 
 export function issueLink(id: string, index: number, view?: string, filters?: URLSearchParams) {
   const params = new URLSearchParams({ run: id, step: String(index) })
   if (view) params.set('view', view)
-  for (const key of ['flow', 'flowId', 'kind', 'q', 'scope']) {
+  for (const key of ['flow', 'flowId', 'kind', 'platform', 'q', 'scope']) {
     const value = filters?.get(key)
     if (value) params.set(key, value)
   }
@@ -46,7 +47,7 @@ function flowOptions(runs: Run[]) {
   ])
 }
 
-export default function Issues({ rows, runs, baseline, params, detail }: Props) {
+export default function Issues({ rows, runs, allRuns, baseline, params, detail }: Props) {
   const team = useWorkspace()?.history
   const phone = usePhone()
   const sheet = useRef<HTMLDialogElement>(null)
@@ -57,8 +58,12 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
   const input = useRef<HTMLInputElement>(null)
   const last = useRef<HTMLAnchorElement | null>(null)
   const runId = !team && params.get('scope') === 'all' ? '' : params.get('run') || runs[0]?.id || ''
-  const scoped = runId ? runs.filter(run => run.id === runId) : runs
+  const platform = params.get('platform') || ''
+  const targetOptions = targetFilterOptions(team ? team.summaries : runs)
+  const multiPlatform = targetOptions.length > 0
+  const scoped = runId ? runs.filter(run => run.id === runId) : (platform ? runs.filter(run => matchesTargetFilter(run, platform)) : runs)
   const run = runId ? scoped[0] : undefined
+  const runVerdictInfo = run ? runVerdict(run) : undefined
   const flow = params.get('flow') || ''
   const flowId = params.get('flowId') || ''
   const choices = flowOptions(scoped)
@@ -67,27 +72,35 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
   const query = params.get('q') || ''
   const search = query.trim().toLowerCase()
   const expanded = params.has('step')
-  const filterCount = [search, kind, flow || flowId].filter(Boolean).length
+  const filterCount = [search, kind, platform, flow || flowId].filter(Boolean).length
   const filtered = filterCount > 0
   const filters = new URLSearchParams(runId ? { run: runId } : { scope: 'all' })
   const base = listLink(filters)
   if (flow) filters.set('flow', flow)
   if (flowId) filters.set('flowId', flowId)
   if (kind) filters.set('kind', kind)
+  if (platform) filters.set('platform', platform)
   if (query) filters.set('q', query)
   const listHref = listLink(filters)
   const visible = rows.filter(({ entry, run }) => {
     const source = run.flows[entry.flowIndex]
-    return (!runId || run.id === runId) && (!flow || source.name === flow) && (!flowId || source.id === flowId) &&
+    const flowScope = { target: source.target ?? run.target, browser: run.browser }
+    const findingText = entry.findings.map(f => `${f.severity} ${f.category} ${f.title} ${f.detail}`).join(' ')
+    return (!runId || run.id === runId) && (!platform || matchesTargetFilter(flowScope, platform)) &&
+      (!flow || source.name === flow) && (!flowId || source.id === flowId) &&
       (!kind || (kind === 'Failed' ? entry.failure : kind === 'Changed' ? entry.changes.length :
-        entry.changes.some(view => view === kind))) &&
-      (!search || `${entry.flow} / ${entry.title} ${failureTitle(entry.title, entry.failure)} ${entry.failure || ''} ${run.project} ${run.id}`.toLowerCase().includes(search))
+        kind === 'Findings' ? entry.findings.length : entry.changes.some(view => view === kind))) &&
+      (!search || `${entry.flow} / ${entry.title} ${failureTitle(entry.title, entry.failure)} ${entry.failure || ''} ${findingText} ${run.project} ${run.id}`.toLowerCase().includes(search))
   })
   const failures = visible.filter(row => row.entry.failure)
   const changed = visible.filter(row => row.entry.changes.length)
+  const findingRows = visible.filter(row => row.entry.findings.length > 0)
+  const changedOnlyCount = visible.filter(row => !row.entry.failure && row.entry.changes.length > 0).length
+  const findingsOnlyStart = failures.length + changedOnlyCount
   const overlap = failures.length + changed.length - visible.length
   const selected = expanded ? visible.find(row =>
     row.run.id === params.get('run') && String(row.index) === params.get('step')) : phone ? undefined : visible[0]
+  const selectedBaseline = (selected?.entry.baselineId && (allRuns ?? runs).find(r => r.id === selected.entry.baselineId)) || baseline
   const position = selected ? failures.indexOf(selected) : -1
   const view = evidence(kind) ? kind : undefined
   const detailParams = new URLSearchParams(params)
@@ -174,6 +187,18 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
         <option value="">All evidence</option>
         {kinds.map(name => <option key={name}>{name}</option>)}
       </select>
+      {multiPlatform && <select aria-label="Filter by platform or device" value={platform} onChange={e => {
+        const next = e.target.value
+        if (team) {
+          const match = next ? team.summaries.find(item => matchesTargetFilter(item, next)) : undefined
+          filter({ platform: next, ...(match ? { run: match.id } : {}) })
+        } else {
+          filter({ platform: next, ...(next ? { scope: 'all', run: '' } : {}) })
+        }
+      }}>
+        <option value="">All platforms</option>
+        {targetOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+      </select>}
     </div>
   </div>
 
@@ -212,11 +237,15 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
         }}>
           {!team && <option value="">All runs</option>}
           {!scoped.length && runId && <option value={runId}>Run unavailable</option>}
-          {team ? team.summaries.map(item => <option key={item.id} value={item.id}>
-            {item.startedAt} · {item.status} · {item.id.slice(0, 8)}
+          {team ? team.summaries.filter(item => !platform || matchesTargetFilter(item, platform) || item.id === runId).map(item => <option key={item.id} value={item.id}>
+            {item.startedAt} · {item.status} · {runPlatformLabel(item)} · {item.id.slice(0, 8)}
           </option>) : runs.map(item => <option key={item.id} value={item.id}>{runLabel(item)} · {item.id.slice(0, 8)}</option>)}
         </select>
       </label>
+      {run && <div className="issueBadges row">
+        <span className="badge platform-badge">{runPlatformLabel(run)}</span>
+        {runVerdictInfo && <span className="badge verdict-badge" data-verdict={runVerdictInfo.verdict}>{runVerdictInfo.label}</span>}
+      </div>}
       {team && <div className="issueScope">
         {team.hasMore && <button disabled={team.loading} onClick={() => void team.loadMore()}>Load older runs</button>}
         <a href="#board">Track across runs on Board <ArrowUpRight size={14}/></a>
@@ -224,6 +253,7 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
       <div className="issueCounts" role="status">
         <span><CircleX size={15}/>{failures.length} failed {failures.length === 1 ? 'step' : 'steps'}</span>
         <span><CircleDashed size={15}/>{changed.length} changed</span>
+        {findingRows.length > 0 && <span className="issueFindingsCount"><CircleAlert size={15}/>{findingRows.length} visual {findingRows.length === 1 ? 'finding' : 'findings'}</span>}
         {phone && <span><strong>{visible.length} unique {visible.length === 1 ? 'step' : 'steps'}</strong>
           {overlap > 0 && ` · ${overlap} both failed and changed`}</span>}
       </div>
@@ -238,9 +268,11 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
         const shot = captureItem(run, entry, index, 'current')
         const imageIndex = gallery.length
         if (shot) gallery.push(shot)
+        const findingHint = entry.findings.length ? `${entry.findings.length} ${entry.findings.length === 1 ? 'finding' : 'findings'}` : ''
         return <div key={`${run.id}:${index}`}>
           {i === 0 && failures.length > 0 && <h2 className="issueGroup"><CircleX size={15}/>Failed <span>{failures.length}</span></h2>}
-          {i === failures.length && <h2 className="issueGroup changed"><CircleDashed size={15}/>Changed only <span>{visible.length - failures.length}</span></h2>}
+          {i === failures.length && changedOnlyCount > 0 && <h2 className="issueGroup changed"><CircleDashed size={15}/>Changed only <span>{changedOnlyCount}</span></h2>}
+          {i === findingsOnlyStart && visible.length > findingsOnlyStart && <h2 className="issueGroup findings"><CircleAlert size={15}/>Visual findings <span>{visible.length - findingsOnlyStart}</span></h2>}
           <div className="issueItem">
             {shot ? <button className="issueThumb" aria-label={`View screenshot: ${title}`} aria-haspopup="dialog" onClick={() => open(gallery, imageIndex)}>
               {phone ? <img src={asset(shot.hash)} alt="" loading="lazy"/> : <Image size={18}/>}
@@ -250,8 +282,8 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
               onKeyDown={e => navigate(e, i)} title={`${entry.flow} / ${entry.title} · ${run.id}`}>
               <div>
                 <strong>{phone ? title : entry.flow}</strong>
-                <p className="muted">{phone ? (entry.failure && !entry.capture ? failureSummary(entry.failure) : entry.changes.join(' · ') || 'Failed') :
-                  <>{name} · Step {index + 1}{!runId && ` · ${run.id.slice(0, 8)}`}</>}</p>
+                <p className="muted">{phone ? (entry.failure && !entry.capture ? failureSummary(entry.failure) : entry.changes.join(' · ') || findingHint || 'Failed') :
+                  <>{name} · Step {index + 1}{findingHint && ` · ${findingHint}`}{!runId && ` · ${run.id.slice(0, 8)}`}</>}</p>
               </div>
               {phone ? <small>{!runId && `${run.id.slice(0, 8)} · `}Step {index + 1}</small> : <ChevronRight size={16}/>}
             </a>
@@ -260,7 +292,7 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
       })}
     </aside>
     <section className="panel issueDetail detail" aria-label="Issue details"
-      key={`${selected?.run.id}:${selected?.index}:${baseline?.id}`}
+      key={`${selected?.run.id}:${selected?.index}:${selectedBaseline?.id}`}
       onKeyDown={e => { if (e.key === 'Escape' && back.current?.offsetWidth) back.current.click() }}>
       <div className="issueContext row">
         {phone ? expanded && <PhoneBack href={origin?.filters === listHref ? origin.hash : listHref} className="issueBack">Back to issues</PhoneBack> :
@@ -268,13 +300,14 @@ export default function Issues({ rows, runs, baseline, params, detail }: Props) 
         {selected && <>
           <div className="issuePath">
             {selected.entry.failure ? <span className="badge bad"><CircleX size={15}/>Failed</span> :
-              <span className="badge"><CircleDashed size={15}/>Changed</span>}
+              selected.entry.changes.length ? <span className="badge"><CircleDashed size={15}/>Changed</span> :
+                <span className="badge"><CircleAlert size={15}/>Finding</span>}
             <strong>{selected.run.flows[selected.entry.flowIndex].name}</strong><ChevronRight size={14}/>
             <strong>{failureTitle(selected.entry.title, selected.entry.failure)}</strong>
             <span className="issueStep">
               {selected.entry.attemptIndex !== undefined && `Attempt ${selected.entry.attemptIndex + 1} · `}Step {selected.index + 1}
-              {baseline && selected.entry.compare && <a href={`#runs?run=${encodeURIComponent(baseline.id)}`}
-                title={runLabel(baseline)} aria-label={`View approved baseline ${baseline.id.slice(0, 8)}`}>
+              {selectedBaseline && selected.entry.compare && <a href={`#runs?run=${encodeURIComponent(selectedBaseline.id)}`}
+                title={runLabel(selectedBaseline)} aria-label={`View approved baseline ${selectedBaseline.id.slice(0, 8)}`}>
                 Baseline<ArrowUpRight size={14}/>
               </a>}
             </span>

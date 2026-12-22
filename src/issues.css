@@ -31,9 +31,11 @@
 .issueStatus { text-transform: capitalize }
 .issueStatus[data-status="failed"] { color: var(--danger) }
 .issueStatus[data-status="passed"] { color: var(--success) }
+.issueBadges { gap: 6px; width: 100% }
 .issueCounts { margin-left: auto; font-size: 13px; gap: 6px 15px; flex-wrap: wrap }
 .issueCounts span { gap: 6px; font-weight: 580; color: var(--danger) }
 .issueCounts span:nth-child(2), .issueGroup.changed, .issuePath .badge:not(.bad) { color: var(--warning) }
+.issueCounts span.issueFindingsCount, .issueGroup.findings { color: var(--accent) }
 .issueCounts span:last-child {
   color: var(--muted); font-weight: 450; border-left: 1px solid var(--outline); padding-left: 15px;
 }

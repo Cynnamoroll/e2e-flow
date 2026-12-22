@@ -59,6 +59,8 @@ export default defineConfig({
 
 Use an exact HTTPS or loopback HTTP origin including the port, without a path. The adapter samples successful actions such as opens, clicks, and selections. Images belong to a standalone attempt, not a particular assertion or a guaranteed settled screen. Shared serial sessions aren't attributed to individual tests. Disable the wrapper to stop local capture. A screenshot assertion's mask doesn't cover these images. Secure-field masking doesn't hide regular text or echoed values.
 
+For mobile, desktop, Electron, or custom `e2e` engines, wrap the engine with `observeEngine(engine, { enabled: true })` and pass optional `target`, `brandProfile`, and opt-in `vision: { enabled: true }` to `flowReporter(...)`. Deterministic layout, overlap, DOM, and brand-profile checks run automatically; Vision AI stays off unless explicitly enabled and reads `E2E_FLOW_VISION_PROVIDER`, `E2E_FLOW_VISION_API_KEY`, `E2E_FLOW_VISION_MODEL`, and `E2E_FLOW_VISION_BASE_URL`.
+
 ## Send results to a private team workspace
 
 Update the dashboard before switching reporters. Older strict validators reject the new fields. Runs missing the browser or viewport are review-only. You can't compare them, approve them as baselines, or use them to verify a fix.

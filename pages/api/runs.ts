@@ -15,7 +15,8 @@ export default endpoint({
       if (index) res.write(',');
       res.write(encode(run));
     }
-    res.end(`],"baselineId":${JSON.stringify(result.baselineId)}}`);
+    const extra = result.baselinesByScope ? `,"baselinesByScope":${JSON.stringify(result.baselinesByScope)}` : '';
+    res.end(`],"baselineId":${JSON.stringify(result.baselineId)}${extra}}`);
   },
   async upload(req, res, store, signedBytes) {
     const result = runSchema.safeParse(await jsonBody(req, signedBytes));

@@ -24,7 +24,7 @@
     "pilot": "tsx examples/pilot.ts",
     "retry": "tsx extension/retry.ts",
     "test:board": "tsx --test tests/board.test.ts tests/board.factory.test.ts tests/auto-bugs.test.ts",
-    "test:dashboard": "tsx --test src/review.test.ts src/graph.test.ts src/navigation.test.tsx src/native-journey.test.tsx src/visual-context.test.ts tests/live-history.test.ts",
+    "test:dashboard": "tsx --test src/review.test.ts src/graph.test.ts src/navigation.test.tsx src/native-journey.test.tsx src/visual-context.test.ts src/visual-findings.test.tsx tests/live-history.test.ts",
     "test:journey": "tsx src/dashboard.integration.ts",
     "preview": "node server/start.mjs"
   },

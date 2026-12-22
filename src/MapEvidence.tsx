@@ -8,7 +8,7 @@ import { Brand, Motion } from './Observations'
 import { guest } from './source'
 import { useWorkspace } from './Workspace'
 import { asset, useViewer } from './Viewer'
-import { journeyGallery, OpenDiff, PhoneCapture } from './Visual'
+import { FindingOverlay, FindingsPanel, findingsForScreenshot, journeyGallery, OpenDiff, PhoneCapture } from './Visual'
 
 type Selection = ReturnType<typeof mapSelection>
 type Props = {
@@ -41,6 +41,7 @@ function Frames({ run, baseline, selection, phone }: Pick<Props, 'run' | 'baseli
   const gallery = journeyGallery({ run, entries, index })
   const open = useViewer()
   const [sizes, setSizes] = useState<Record<string, string>>({})
+  const [dims, setDims] = useState<Record<string, { width: number; height: number }>>({})
   const broken = Object.values(sizes).includes('')
   const mismatch = before && after && sizes[before] && sizes[after] && sizes[before] !== sizes[after]
   const attempt = entry.attemptIndex === undefined ? undefined : run.flows[entry.flowIndex].attempts[entry.attemptIndex]
@@ -75,10 +76,14 @@ function Frames({ run, baseline, selection, phone }: Pick<Props, 'run' | 'baseli
             {!missing && <small>Fullscreen<Expand size={16}/></small>}
           </span>
           {missing ? <span role="alert">{label} screenshot unavailable.</span> :
-            <img src={asset(hash)} alt={`${label} screenshot`} onLoad={event => {
-              const { naturalWidth, naturalHeight } = event.currentTarget
-              setSizes(prev => ({ ...prev, [hash]: `${naturalWidth} × ${naturalHeight}` }))
-            }} onError={() => setSizes(prev => ({ ...prev, [hash]: '' }))}/>}
+            <span className="frame-media">
+              <img src={asset(hash)} alt={`${label} screenshot`} onLoad={event => {
+                const { naturalWidth, naturalHeight } = event.currentTarget
+                setSizes(prev => ({ ...prev, [hash]: `${naturalWidth} × ${naturalHeight}` }))
+                if (naturalWidth > 0 && naturalHeight > 0) setDims(prev => ({ ...prev, [hash]: { width: naturalWidth, height: naturalHeight } }))
+              }} onError={() => setSizes(prev => ({ ...prev, [hash]: '' }))}/>
+              {role === 'current' && <FindingOverlay findings={findingsForScreenshot(entry.findings, hash)} naturalSize={entry.viewport ?? run.viewport ?? dims[hash]}/>}
+            </span>}
         </button>
       })}
     </div> : <section className="me-log">
@@ -90,6 +95,7 @@ function Frames({ run, baseline, selection, phone }: Pick<Props, 'run' | 'baseli
     {before && after && mismatch && <p role="alert">Incompatible dimensions: {sizes[before]} vs {sizes[after]}.</p>}
     {!phone && before && !after && !entry.referenceImage && <p className="me-note">No current screenshot recorded.</p>}
     {!phone && after && !before && !entry.note && <p className="me-note">No approved screenshot recorded.</p>}
+    {!phone && entry.findings.length > 0 && <FindingsPanel findings={entry.findings}/>}
     {entry.note && <p className="me-note">{entry.note}</p>}
   </>
 }

@@ -1,6 +1,7 @@
 import { access, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { computeVerdict } from '../shared/analyze.ts'
 import { runSchema, type Run } from '../shared/schema.ts'
 import { startLocal } from '../server/start.mjs'
 import { evidenceFile, png } from './evidence.ts'
@@ -81,7 +82,7 @@ async function stageReport(file: string, store: string) {
 export async function stageReview(path: string, bundle: boolean, store: string) {
   await mkdir(join(store, 'runs'), { recursive: true, mode: 0o700 })
   const run = bundle ? await stageBundle(resolve(path), store) : await stageReport(resolve(path), store)
-  if (!run.flows.length) throw new ReviewError('No selected web tests in this saved result. Choose a run with a web target.')
+  if (!run.flows.length) throw new ReviewError('No selected tests in this saved result.')
   if (bundle) {
     await writeFile(join(store, 'runs', `${run.id}.json`), JSON.stringify(runSchema.parse(run)), { mode: 0o600, flag: 'wx' })
   }
@@ -109,7 +110,17 @@ async function main(args: string[]) {
       throw new ReviewError('Build the dashboard once with npm run build, then run the review command again.')
     })
     const app = await startLocal({ port: 0 })
-    console.log(`Saved result from ${run.startedAt} (${run.status}). Press Ctrl+C to discard this temporary review.`)
+    const verdict = run.verdict ?? computeVerdict(run)
+    const platform = run.target?.platform
+      ? `${run.target.platform}${run.target.device ? ` · ${run.target.device}` : ''}`
+      : (run.browser ?? 'web')
+    const findingCount = (run.findings?.length ?? 0) + run.flows.reduce((sum, flow) =>
+      sum + flow.attempts.reduce((aSum, attempt) =>
+        aSum + (attempt.findings?.length ?? 0) + attempt.steps.reduce((sSum, step) =>
+          sSum + (step.findings?.length ?? 0) + step.checkpoints.reduce((cSum, cp) =>
+            cSum + (cp.findings?.length ?? 0), 0), 0), 0), 0)
+    const findingsText = findingCount ? `, ${findingCount} finding${findingCount === 1 ? '' : 's'}` : ''
+    console.log(`Saved result from ${run.startedAt} (${run.status}, ${platform}, verdict: ${verdict}${findingsText}). Press Ctrl+C to discard this temporary review.`)
     console.log(`${app.origin}/#map?run=${encodeURIComponent(run.id)}`)
     await new Promise<void>(stop => {
       process.once('SIGINT', stop)
